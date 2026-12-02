@@ -1,0 +1,21 @@
+[package]
+name = "unstack"
+version = "0.4.0"
+edition = "2024"
+description = "CLI for deploying and managing the lifecycle of local components from a stack file"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com"
+readme = "README.md"
+
+[[bin]]
+name = "unstack"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
+dialoguer = "0.12"
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"

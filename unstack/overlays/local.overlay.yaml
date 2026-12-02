@@ -1,0 +1,7 @@
+vars:
+  environment: local
+
+components:
+  - name: api
+    commands:
+      start: "echo Starting {{ self.name }} with the local overlay"

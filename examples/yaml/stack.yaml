@@ -1,0 +1,51 @@
+vars:
+  environment: development
+
+overlays:
+  local:
+    description: Local development overrides
+    path: unstack/overlays/local.stack.yaml
+
+path:
+  readme: ../../README.md
+
+programs:
+  shell:
+    command: sh
+    checks:
+      installed: "command -v sh >/dev/null 2>&1"
+      can-run: "sh -c 'exit 0'"
+
+components:
+  - name: api
+    description: Backend API service
+    aliases:
+      - backend
+    rootDir: services/api
+    commands:
+      start: "echo Starting {{ self.name }} in {{ vars.environment }}"
+      stop: "echo Stopping {{ self.name }}"
+      show-readme: "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
+
+  - name: ui
+    description: Frontend user interface
+    aliases:
+      - frontend
+    rootDir: client
+    commands:
+      start: "echo Starting {{ self.name }} in {{ vars.environment }}"
+      stop: "echo Stopping {{ self.name }}"
+
+sequences:
+  start:
+    description: Start the API and UI
+    callables:
+      - c.api.start
+      - c.ui.start
+
+  restart:
+    description: Restart the API and UI
+    callables:
+      - c.api.stop
+      - c.ui.stop
+      - s.start

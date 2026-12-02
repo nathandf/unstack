@@ -1,0 +1,79 @@
+{
+  "vars": {
+    "environment": "development"
+  },
+  "overlays": {
+    "local": {
+      "path": "unstack/overlays/local.overlay.yaml",
+      "description": "Local development overrides"
+    }
+  },
+  "path": {
+    "readme": "README.md"
+  },
+  "programs": {
+    "shell": {
+      "command": "sh",
+      "checks": {
+        "installed": "command -v sh >/dev/null 2>&1",
+        "can-run": "sh -c 'exit 0'"
+      }
+    }
+  },
+  "components": [
+    {
+      "name": "api",
+      "description": "Example backend API service",
+      "aliases": [
+        "backend"
+      ],
+      "labels": [
+        "service"
+      ],
+      "rootDir": "services/api",
+      "commands": {
+        "start": "echo Starting {{ self.name }} from {{ self.rootDir }} in {{ vars.environment }}",
+        "stop": "echo Stopping {{ self.name }}",
+        "status": "echo Checking {{ self.name }}",
+        "restart": "{{ self.commands.stop }} && {{ self.commands.start }}",
+        "show-readme": "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
+      }
+    },
+    {
+      "name": "web",
+      "description": "Example web application",
+      "aliases": [
+        "frontend"
+      ],
+      "labels": [
+        "service",
+        "ui"
+      ],
+      "rootDir": "services/web",
+      "commands": {
+        "start": "echo Starting {{ self.name }} from {{ self.rootDir }} in {{ vars.environment }}",
+        "stop": "echo Stopping {{ self.name }}",
+        "status": "echo Checking {{ self.name }}",
+        "restart": "{{ self.commands.stop }} && {{ self.commands.start }}"
+      }
+    }
+  ],
+  "sequences": {
+    "start-services": {
+      "description": "Start all example services",
+      "callables": [
+        "c.api.start",
+        "c.web.start",
+        "s.restart-services"
+      ]
+    },
+    "restart-services": {
+      "description": "Stop and restart all example services",
+      "callables": [
+        "c.api.stop",
+        "c.web.stop",
+        "s.start-services"
+      ]
+    }
+  }
+}
