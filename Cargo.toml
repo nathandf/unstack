@@ -2,9 +2,9 @@
 name = "unstack"
 version = "0.4.0"
 edition = "2024"
-description = "CLI for deploying and managing the lifecycle of local components from a stack file"
+description = "Unstack CLI is a component-aware task runner and developer tooling harness for defining, composing, and running project workflows."
 license = "MIT OR Apache-2.0"
-repository = "https://github.com"
+repository = "https://github.com/nathandf/unstack"
 readme = "README.md"
 
 [[bin]]
