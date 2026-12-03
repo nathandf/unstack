@@ -3,7 +3,13 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{component::Component, program::Program, sequence::Sequence, stack::Stack};
+use crate::{
+    component::{Component, ComponentCommand},
+    input::InputDefinition,
+    program::Program,
+    sequence::Sequence,
+    stack::Stack,
+};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,13 +65,15 @@ struct ComponentOverlay {
     #[serde(default)]
     root_dir: OverlayField<String>,
     #[serde(default)]
-    commands: IndexMap<String, String>,
+    commands: IndexMap<String, ComponentCommand>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct StackOverlay {
     #[serde(default)]
     vars: IndexMap<String, String>,
+    #[serde(default)]
+    inputs: IndexMap<String, InputDefinition>,
     #[serde(default)]
     overlays: IndexMap<String, Overlay>,
     #[serde(default, rename = "path", alias = "paths")]
@@ -81,6 +89,7 @@ pub(crate) struct StackOverlay {
 impl StackOverlay {
     pub(crate) fn apply(self, stack: &mut Stack) {
         stack.vars.extend(self.vars);
+        stack.inputs.extend(self.inputs);
         stack.overlays.extend(self.overlays);
         stack.paths.extend(self.paths);
         stack.programs.extend(self.programs);

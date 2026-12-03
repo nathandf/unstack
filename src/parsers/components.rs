@@ -6,6 +6,7 @@ use dialoguer::Select;
 
 use crate::{
     component::Component,
+    input::InputOptions,
     stack::{Stack, StackLoader},
 };
 
@@ -17,6 +18,20 @@ use crate::{
 pub struct ComponentsCli {
     #[command(subcommand)]
     pub command: Option<ComponentsCommand>,
+
+    /// Provides a value for an input used by an interactively selected command
+    #[arg(
+        long = "arg",
+        value_names = ["KEY", "VALUE"],
+        num_args = 2,
+        action = clap::ArgAction::Append,
+        global = true
+    )]
+    pub input_args: Vec<String>,
+
+    /// Prompts for missing input values on an interactively selected command
+    #[arg(long, global = true)]
+    pub interactive: bool,
 
     #[arg(skip)]
     stack_loader: StackLoader,
@@ -31,6 +46,8 @@ impl ComponentsCli {
     pub fn run(self) -> Result<(), String> {
         let Self {
             command,
+            input_args,
+            interactive,
             stack_loader,
         } = self;
         if stack_loader.has_selected_overlays()
@@ -44,7 +61,9 @@ impl ComponentsCli {
         let mut stack = stack_loader.load()?;
 
         match command {
-            None => Self::run_interactive(&stack),
+            None => {
+                Self::run_interactive(&stack, InputOptions::from_cli(interactive, &input_args)?)
+            }
             Some(ComponentsCommand::List) => {
                 stack.validate_component_identifiers()?;
                 for component in &stack.components {
@@ -116,7 +135,7 @@ impl ComponentsCli {
         }
     }
 
-    fn run_interactive(stack: &Stack) -> Result<(), String> {
+    fn run_interactive(stack: &Stack, input_options: InputOptions) -> Result<(), String> {
         stack.validate_component_identifiers()?;
 
         let component_names: Vec<&str> = stack
@@ -149,7 +168,13 @@ impl ComponentsCli {
         let command_name = command_names[command_index];
 
         let template_vars = stack.template_vars();
-        let expanded = stack.prepare_component_command(component, command_name, &template_vars)?;
+        let mut input_resolver = stack.input_resolver(input_options)?;
+        let expanded = stack.prepare_component_command(
+            component,
+            command_name,
+            &template_vars,
+            &mut input_resolver,
+        )?;
         stack.run_program_checks(
             component,
             &expanded.programs,

@@ -1,6 +1,7 @@
 use clap::Parser;
 
 use crate::{
+    input::InputOptions,
     sequence::{Callable, RunOptions},
     stack::StackLoader,
 };
@@ -23,6 +24,19 @@ pub struct RunCli {
     #[arg(short = 'd', long)]
     pub dry_run: bool,
 
+    /// Provides a value for a global or command input; may be supplied multiple times
+    #[arg(
+        long = "arg",
+        value_names = ["KEY", "VALUE"],
+        num_args = 2,
+        action = clap::ArgAction::Append
+    )]
+    pub input_args: Vec<String>,
+
+    /// Prompts for input values that were not provided with --arg
+    #[arg(long)]
+    pub interactive: bool,
+
     #[arg(skip)]
     stack_loader: StackLoader,
 }
@@ -34,12 +48,14 @@ impl RunCli {
     }
 
     pub fn run(&self) -> Result<(), String> {
-        let report = self.stack_loader.load()?.execute_callables(
+        let input_options = InputOptions::from_cli(self.interactive, &self.input_args)?;
+        let report = self.stack_loader.load()?.execute_callables_with_inputs(
             &self.callables,
             RunOptions {
                 verbose: self.verbose,
                 dry_run: self.dry_run,
             },
+            input_options,
         );
         println!("\n{}", report.render());
         if report.has_failures() {

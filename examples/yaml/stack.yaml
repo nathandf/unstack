@@ -1,6 +1,11 @@
 vars:
   environment: development
 
+inputs:
+  greeting:
+    description: Greeting to print
+    nullable: true
+
 overlays:
   local:
     description: Local development overrides
@@ -23,9 +28,18 @@ components:
       - backend
     rootDir: services/api
     commands:
-      start: "echo Starting {{ self.name }} in {{ vars.environment }}"
-      stop: "echo Stopping {{ self.name }}"
-      show-readme: "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
+      start:
+        command: "echo Starting {{ self.name }} in {{ vars.environment }}"
+      stop:
+        command: "echo Stopping {{ self.name }}"
+      show-readme:
+        command: "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
+      greet:
+        command: "echo {{ self.inputs.recipient }} {{ inputs.greeting }}"
+        inputs:
+          recipient:
+            description: Recipient to greet
+            choices: [team, world]
 
   - name: ui
     description: Frontend user interface
@@ -33,8 +47,10 @@ components:
       - frontend
     rootDir: client
     commands:
-      start: "echo Starting {{ self.name }} in {{ vars.environment }}"
-      stop: "echo Stopping {{ self.name }}"
+      start:
+        command: "echo Starting {{ self.name }} in {{ vars.environment }}"
+      stop:
+        command: "echo Stopping {{ self.name }}"
 
 sequences:
   start:

@@ -1,13 +1,73 @@
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fmt, fs, path::Path, process::Command};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::program::Program;
+use crate::{
+    input::{InputDefinition, InputResolver},
+    program::Program,
+};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ComponentCommand {
+    Simple(String),
+    Detailed(DetailedCommand),
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailedCommand {
+    pub command: String,
+    #[serde(default)]
+    pub inputs: IndexMap<String, InputDefinition>,
+}
+
+impl ComponentCommand {
+    pub fn command(&self) -> &str {
+        match self {
+            Self::Simple(command) => command,
+            Self::Detailed(command) => &command.command,
+        }
+    }
+
+    pub fn inputs(&self) -> Option<&IndexMap<String, InputDefinition>> {
+        match self {
+            Self::Simple(_) => None,
+            Self::Detailed(command) => Some(&command.inputs),
+        }
+    }
+}
+
+impl fmt::Display for ComponentCommand {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.command())
+    }
+}
+
+impl PartialEq<str> for ComponentCommand {
+    fn eq(&self, other: &str) -> bool {
+        self.command() == other
+    }
+}
+
+impl PartialEq<&str> for ComponentCommand {
+    fn eq(&self, other: &&str) -> bool {
+        self.command() == *other
+    }
+}
 
 pub(crate) struct ExpandedCommand {
     pub command: String,
     pub programs: Vec<String>,
+}
+
+pub(crate) struct CommandContext<'a> {
+    pub template_vars: &'a [(String, String)],
+    pub paths: &'a IndexMap<String, String>,
+    pub programs: &'a IndexMap<String, Program>,
+    pub global_inputs: &'a IndexMap<String, InputDefinition>,
+    pub stack_directory: &'a Path,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -22,7 +82,7 @@ pub struct Component {
     pub labels: Vec<String>,
     pub root_dir: Option<String>,
     #[serde(default)]
-    pub commands: IndexMap<String, String>,
+    pub commands: IndexMap<String, ComponentCommand>,
 }
 
 impl Component {
@@ -73,40 +133,35 @@ impl Component {
         command_name: &str,
         template_vars: &[(String, String)],
     ) -> Result<String, String> {
-        self.expand_command_with_context(
-            command_name,
+        let mut input_resolver = InputResolver::default();
+        let paths = IndexMap::new();
+        let programs = IndexMap::new();
+        let global_inputs = IndexMap::new();
+        let context = CommandContext {
             template_vars,
-            &IndexMap::new(),
-            &IndexMap::new(),
-            Path::new("."),
-        )
+            paths: &paths,
+            programs: &programs,
+            global_inputs: &global_inputs,
+            stack_directory: Path::new("."),
+        };
+        self.expand_command_with_context(command_name, &context, &mut input_resolver)
     }
 
-    pub fn expand_command_with_context(
+    pub(crate) fn expand_command_with_context(
         &self,
         command_name: &str,
-        template_vars: &[(String, String)],
-        paths: &IndexMap<String, String>,
-        programs: &IndexMap<String, Program>,
-        stack_directory: &Path,
+        context: &CommandContext<'_>,
+        input_resolver: &mut InputResolver,
     ) -> Result<String, String> {
-        self.prepare_command_with_context(
-            command_name,
-            template_vars,
-            paths,
-            programs,
-            stack_directory,
-        )
-        .map(|expanded| expanded.command)
+        self.prepare_command_with_context(command_name, context, input_resolver)
+            .map(|expanded| expanded.command)
     }
 
     pub(crate) fn prepare_command_with_context(
         &self,
         command_name: &str,
-        template_vars: &[(String, String)],
-        paths: &IndexMap<String, String>,
-        programs: &IndexMap<String, Program>,
-        stack_directory: &Path,
+        context: &CommandContext<'_>,
+        input_resolver: &mut InputResolver,
     ) -> Result<ExpandedCommand, String> {
         let command = self.commands.get(command_name).ok_or_else(|| {
             format!(
@@ -114,13 +169,31 @@ impl Component {
                 self.name
             )
         })?;
-        let command = self.replace_command_refs(command.clone());
+        let local_inputs = command.inputs();
+        let command = self.replace_command_refs(command.command().to_owned());
         let command = self.replace_ref_vars(command);
-        let command = self.replace_config_vars(command, template_vars);
+        let command = self.replace_config_vars(command, context.template_vars);
         let command = self.replace_env_vars(command)?;
-        let command = self.replace_path_vars(command, template_vars, paths, stack_directory)?;
-        let (command, programs) =
-            self.replace_program_vars(command, template_vars, paths, programs, stack_directory)?;
+        let command = self.replace_path_vars(
+            command,
+            context.template_vars,
+            context.paths,
+            context.stack_directory,
+        )?;
+        let (command, programs) = self.replace_program_vars(
+            command,
+            context.template_vars,
+            context.paths,
+            context.programs,
+            context.stack_directory,
+        )?;
+        let command = self.replace_input_vars(
+            command,
+            command_name,
+            local_inputs,
+            context.global_inputs,
+            input_resolver,
+        )?;
 
         self.ensure_variables_replaced(&command, command_name)?;
         Ok(ExpandedCommand { command, programs })
@@ -194,7 +267,7 @@ impl Component {
 
     fn replace_command_refs(&self, mut command: String) -> String {
         for (key, value) in &self.commands {
-            command = command.replace(&format!("{{{{ self.commands.{key} }}}}"), value);
+            command = command.replace(&format!("{{{{ self.commands.{key} }}}}"), value.command());
         }
         command
     }
@@ -315,6 +388,44 @@ impl Component {
             }
         }
         Ok((command, referenced))
+    }
+
+    fn replace_input_vars(
+        &self,
+        mut command: String,
+        command_name: &str,
+        local_inputs: Option<&IndexMap<String, InputDefinition>>,
+        global_inputs: &IndexMap<String, InputDefinition>,
+        input_resolver: &mut InputResolver,
+    ) -> Result<String, String> {
+        for (placeholder, expression) in Self::placeholders(&command) {
+            if let Some(name) = expression.strip_prefix("self.inputs.") {
+                if name.is_empty() {
+                    return Err("Command input references must include a name".to_owned());
+                }
+                let definition = local_inputs
+                    .and_then(|inputs| inputs.get(name))
+                    .ok_or_else(|| {
+                        format!(
+                            "Input '{name}' is not defined for command '{command_name}' on component '{}'",
+                            self.name
+                        )
+                    })?;
+                let value =
+                    input_resolver.resolve_command(&self.name, command_name, name, definition)?;
+                command = command.replace(&placeholder, &value);
+            } else if let Some(name) = expression.strip_prefix("inputs.") {
+                if name.is_empty() {
+                    return Err("Global input references must include a name".to_owned());
+                }
+                let definition = global_inputs.get(name).ok_or_else(|| {
+                    format!("Input '{name}' is not defined in the top-level 'inputs' field")
+                })?;
+                let value = input_resolver.resolve_global(name, definition)?;
+                command = command.replace(&placeholder, &value);
+            }
+        }
+        Ok(command)
     }
 
     fn placeholders(value: &str) -> Vec<(String, String)> {

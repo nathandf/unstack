@@ -4,4 +4,5 @@ vars:
 components:
   - name: api
     commands:
-      start: "echo Starting {{ self.name }} with the local overlay"
+      start:
+        command: "echo Starting {{ self.name }} with the local overlay"

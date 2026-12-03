@@ -88,7 +88,8 @@ impl ExecutionReport {
         }
 
         let succeeded = self.count(|outcome| matches!(outcome, ExecutionOutcome::Succeeded));
-        let allowed = self.count(|outcome| matches!(outcome, ExecutionOutcome::ToleratedFailure(_)));
+        let allowed =
+            self.count(|outcome| matches!(outcome, ExecutionOutcome::ToleratedFailure(_)));
         let failed = self.count(|outcome| matches!(outcome, ExecutionOutcome::Failed(_)));
         let skipped = self.count(|outcome| matches!(outcome, ExecutionOutcome::Skipped));
         let would_run = self.count(|outcome| matches!(outcome, ExecutionOutcome::WouldRun));

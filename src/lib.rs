@@ -1,4 +1,5 @@
 pub mod component;
+pub mod input;
 pub mod overlay;
 pub mod parsers;
 pub mod program;
@@ -10,7 +11,8 @@ use std::{env, ffi::OsString};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 
-pub use component::Component;
+pub use component::{Component, ComponentCommand, DetailedCommand};
+pub use input::{InputDefinition, InputOptions};
 pub use overlay::Overlay;
 pub use parsers::{
     components::{ComponentsCli, ComponentsCommand},

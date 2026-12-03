@@ -11,7 +11,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    component::{Component, ExpandedCommand},
+    component::{CommandContext, Component, ExpandedCommand},
+    input::{InputDefinition, InputOptions, InputResolver},
     overlay::{Overlay, StackOverlay},
     program::Program,
     sequence::{Callable, ExecutionOutcome, ExecutionReport, RunOptions, Sequence},
@@ -53,6 +54,8 @@ impl StackFormat {
 pub struct Stack {
     #[serde(default)]
     pub vars: IndexMap<String, String>,
+    #[serde(default)]
+    pub inputs: IndexMap<String, InputDefinition>,
     #[serde(default)]
     pub overlays: IndexMap<String, Overlay>,
     #[serde(default, rename = "path", alias = "paths")]
@@ -112,13 +115,15 @@ impl Stack {
         command_name: &str,
         template_vars: &[(String, String)],
     ) -> Result<String, String> {
-        component.expand_command_with_context(
-            command_name,
+        let mut input_resolver = InputResolver::default();
+        let context = CommandContext {
             template_vars,
-            &self.paths,
-            &self.programs,
-            &self.stack_directory,
-        )
+            paths: &self.paths,
+            programs: &self.programs,
+            global_inputs: &self.inputs,
+            stack_directory: &self.stack_directory,
+        };
+        component.expand_command_with_context(command_name, &context, &mut input_resolver)
     }
 
     pub(crate) fn prepare_component_command(
@@ -126,14 +131,45 @@ impl Stack {
         component: &Component,
         command_name: &str,
         template_vars: &[(String, String)],
+        input_resolver: &mut InputResolver,
     ) -> Result<ExpandedCommand, String> {
-        component.prepare_command_with_context(
-            command_name,
+        let context = CommandContext {
             template_vars,
-            &self.paths,
-            &self.programs,
-            &self.stack_directory,
-        )
+            paths: &self.paths,
+            programs: &self.programs,
+            global_inputs: &self.inputs,
+            stack_directory: &self.stack_directory,
+        };
+        component.prepare_command_with_context(command_name, &context, input_resolver)
+    }
+
+    pub(crate) fn input_resolver(&self, options: InputOptions) -> Result<InputResolver, String> {
+        for key in options.arguments.keys() {
+            let known = if let Some(name) = key.strip_prefix("inputs.") {
+                self.inputs.contains_key(name)
+            } else if let Some(name) = key.strip_prefix("self.inputs.") {
+                self.components.iter().any(|component| {
+                    component.commands.values().any(|command| {
+                        command
+                            .inputs()
+                            .is_some_and(|inputs| inputs.contains_key(name))
+                    })
+                })
+            } else {
+                self.inputs.contains_key(key)
+                    || self.components.iter().any(|component| {
+                        component.commands.values().any(|command| {
+                            command
+                                .inputs()
+                                .is_some_and(|inputs| inputs.contains_key(key))
+                        })
+                    })
+            };
+            if !known {
+                return Err(format!("Unknown input argument '{key}'"));
+            }
+        }
+        Ok(InputResolver::new(options))
     }
 
     fn validate_program_checks(
@@ -285,12 +321,25 @@ impl Stack {
             self.resolved_overlay_path(name)?;
         }
         self.validate_component_identifiers()?;
+        for (name, input) in &self.inputs {
+            input.validate(name)?;
+        }
         let template_vars = self.template_vars();
+        let mut input_resolver = InputResolver::for_validation();
 
         for component in &self.components {
             for command_name in component.commands.keys() {
-                let expanded =
-                    self.prepare_component_command(component, command_name, &template_vars)?;
+                if let Some(inputs) = component.commands[command_name].inputs() {
+                    for (name, input) in inputs {
+                        input.validate(name)?;
+                    }
+                }
+                let expanded = self.prepare_component_command(
+                    component,
+                    command_name,
+                    &template_vars,
+                    &mut input_resolver,
+                )?;
                 self.validate_program_checks(component, &expanded.programs, &template_vars)?;
             }
         }
@@ -323,15 +372,32 @@ impl Stack {
         callables: &[Callable],
         options: RunOptions,
     ) -> ExecutionReport {
+        self.execute_callables_with_inputs(callables, options, InputOptions::default())
+    }
+
+    pub fn execute_callables_with_inputs(
+        &self,
+        callables: &[Callable],
+        options: RunOptions,
+        input_options: InputOptions,
+    ) -> ExecutionReport {
         let mut active_sequences = Vec::new();
         let mut checked_programs = HashSet::new();
         let mut report = ExecutionReport::default();
+        let mut input_resolver = match self.input_resolver(input_options) {
+            Ok(resolver) => resolver,
+            Err(error) => {
+                report.push("inputs".to_owned(), &[], ExecutionOutcome::Failed(error));
+                return report;
+            }
+        };
         for (index, callable) in callables.iter().enumerate() {
             if self
                 .execute_callable(
                     callable,
                     &mut active_sequences,
                     &mut checked_programs,
+                    &mut input_resolver,
                     options,
                     &mut report,
                 )
@@ -392,6 +458,7 @@ impl Stack {
         callable: &Callable,
         active_sequences: &mut Vec<String>,
         checked_programs: &mut HashSet<String>,
+        input_resolver: &mut InputResolver,
         options: RunOptions,
         report: &mut ExecutionReport,
     ) -> Result<(), ExecutionFailure> {
@@ -400,6 +467,7 @@ impl Stack {
                 sequence_name,
                 active_sequences,
                 checked_programs,
+                input_resolver,
                 options,
                 report,
             ),
@@ -422,6 +490,7 @@ impl Stack {
                     component,
                     command_name,
                     &self.template_vars(),
+                    input_resolver,
                 ) {
                     Ok(expanded) => expanded,
                     Err(error) => {
@@ -486,6 +555,7 @@ impl Stack {
         sequence_name: &str,
         active_sequences: &mut Vec<String>,
         checked_programs: &mut HashSet<String>,
+        input_resolver: &mut InputResolver,
         options: RunOptions,
         report: &mut ExecutionReport,
     ) -> Result<(), ExecutionFailure> {
@@ -528,6 +598,7 @@ impl Stack {
                 callable,
                 active_sequences,
                 checked_programs,
+                input_resolver,
                 options,
                 report,
             ) {
@@ -659,8 +730,13 @@ impl Stack {
                     Callable::Component { component, command } => {
                         let component = self.resolve_component(component)?;
                         let template_vars = self.template_vars();
-                        let expanded =
-                            self.prepare_component_command(component, command, &template_vars)?;
+                        let mut input_resolver = InputResolver::for_validation();
+                        let expanded = self.prepare_component_command(
+                            component,
+                            command,
+                            &template_vars,
+                            &mut input_resolver,
+                        )?;
                         self.validate_program_checks(
                             component,
                             &expanded.programs,
@@ -816,6 +892,7 @@ impl StackLoader {
         let path = self.path()?;
         let stack = Stack {
             vars: IndexMap::new(),
+            inputs: IndexMap::new(),
             overlays: IndexMap::new(),
             paths: IndexMap::new(),
             programs: IndexMap::new(),

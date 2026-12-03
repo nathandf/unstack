@@ -89,6 +89,50 @@ The top-level configuration field is named `path`; references use
 `{{ paths.<name> }}`. Relative paths are resolved from the directory containing
 the stack file. A referenced path must exist before its command can run.
 
+## Inputs
+
+Inputs are runtime values rather than static stack variables. Define global
+inputs at the top level and reference them with `{{ inputs.<name> }}`:
+
+```yaml
+inputs:
+  environment:
+    description: Deployment environment
+    choices:
+      - development
+      - production
+```
+
+Define command inputs on a detailed command and reference them with
+`{{ self.inputs.<name> }}`:
+
+```yaml
+components:
+  - name: api
+    commands:
+      deploy:
+        command: "deploy {{ self.inputs.target }} to {{ inputs.environment }} {{ self.inputs.note }}"
+        inputs:
+          target:
+            description: Component to deploy
+            choices: [api, worker]
+          note:
+            description: Optional release note
+            nullable: true
+```
+
+Execution is non-interactive by default. Supply values with repeatable `--arg`
+flags:
+
+```sh
+unstack deploy api --arg environment production --arg target api
+```
+
+Missing nullable inputs become empty strings. Missing required inputs fail before
+the command runs, and supplied choice values are validated. Add `--interactive`
+to prompt for missing values; choice inputs use a selection list, and nullable
+choices include a `-- None --` entry.
+
 Define programs with an expansion command and an ordered set of named checks:
 
 ```yaml

@@ -5,7 +5,7 @@ use std::{
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 
-use crate::{component::Component, stack::StackLoader};
+use crate::{component::Component, input::InputOptions, stack::StackLoader};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -29,6 +29,19 @@ pub struct LifecycleCli {
         action = clap::ArgAction::Append
     )]
     pub template_vars: Vec<String>,
+
+    /// Provides a value for a global or command input; may be supplied multiple times
+    #[arg(
+        long = "arg",
+        value_names = ["KEY", "VALUE"],
+        num_args = 2,
+        action = clap::ArgAction::Append
+    )]
+    pub input_args: Vec<String>,
+
+    /// Prompts for input values that were not provided with --arg
+    #[arg(long)]
+    pub interactive: bool,
 
     /// Selects only the components that have all the provided labels
     #[arg(short = 'l', long = "labels", num_args = 1..)]
@@ -91,6 +104,8 @@ impl LifecycleCli {
                 template_vars.push((pair[0].clone(), pair[1].clone()));
             }
         }
+        let input_options = InputOptions::from_cli(self.interactive, &self.input_args)?;
+        let mut input_resolver = stack.input_resolver(input_options)?;
 
         for component in components {
             let component_name = component.name()?;
@@ -102,8 +117,12 @@ impl LifecycleCli {
                 continue;
             }
 
-            let expanded =
-                stack.prepare_component_command(component, &self.command, &template_vars)?;
+            let expanded = stack.prepare_component_command(
+                component,
+                &self.command,
+                &template_vars,
+                &mut input_resolver,
+            )?;
             let mut command = expanded.command;
             for argument in &self.args {
                 command.push(' ');

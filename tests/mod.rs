@@ -28,6 +28,34 @@ fn parses_the_cli_shape() {
 }
 
 #[test]
+fn parses_noninteractive_and_interactive_input_options() {
+    let lifecycle = LifecycleCli::try_parse_from([
+        "unstack",
+        "deploy",
+        "api",
+        "--arg",
+        "environment",
+        "production",
+        "--interactive",
+    ])
+    .unwrap();
+    assert_eq!(lifecycle.input_args, ["environment", "production"]);
+    assert!(lifecycle.interactive);
+
+    let run = RunCli::try_parse_from([
+        "unstack run",
+        "c.api.deploy",
+        "--arg",
+        "target",
+        "api",
+        "--interactive",
+    ])
+    .unwrap();
+    assert_eq!(run.input_args, ["target", "api"]);
+    assert!(run.interactive);
+}
+
+#[test]
 fn rejects_the_all_option() {
     let error = LifecycleCli::try_parse_from(["unstack", "deploy", "--all"]).unwrap_err();
     assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
@@ -139,7 +167,7 @@ fn components_has_its_own_help() {
     let help = error.to_string();
 
     assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
-    assert!(help.contains("Usage: unstack components [COMMAND]"));
+    assert!(help.contains("Usage: unstack components [OPTIONS] [COMMAND]"));
     assert!(help.contains("list"));
     assert!(help.contains("details"));
     assert!(help.contains("register"));
@@ -462,6 +490,7 @@ fn applies_partial_overlays_in_the_requested_order() {
         directory.join(STACK_FILE_NAME),
         serde_json::to_string(&json!({
             "vars": {"environment": "base", "preserved": "yes"},
+            "inputs": {"mode": {"choices": ["base"]}},
             "overlays": {
                 "local": {"path": "unstack/overlays/local.yaml"},
                 "developer": {"path": "unstack/overlays/developer.json"}
@@ -483,6 +512,11 @@ fn applies_partial_overlays_in_the_requested_order() {
         overlays_directory.join("local.yaml"),
         r#"vars:
   environment: local
+inputs:
+  mode:
+    choices: [local]
+  optional:
+    nullable: true
 path:
   local: local.txt
 components:
@@ -506,6 +540,7 @@ sequences:
         overlays_directory.join("developer.json"),
         serde_json::to_string(&json!({
             "vars": {"environment": "developer"},
+            "inputs": {"mode": {"choices": ["developer"]}},
             "components": [{
                 "name": "api",
                 "commands": {"start": "echo developer"}
@@ -521,6 +556,11 @@ sequences:
         .unwrap();
     assert_eq!(stack.vars["environment"], "developer");
     assert_eq!(stack.vars["preserved"], "yes");
+    assert_eq!(
+        stack.inputs["mode"].choices.as_ref().unwrap(),
+        &["developer"]
+    );
+    assert!(stack.inputs["optional"].nullable);
     assert_eq!(stack.paths["base"], "base.txt");
     assert_eq!(stack.paths["local"], "local.txt");
     assert_eq!(stack.components.len(), 2);
@@ -711,6 +751,7 @@ fn initializes_an_empty_stack_without_overwriting() {
 
     let stack: Stack = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(stack.vars.is_empty());
+    assert!(stack.inputs.is_empty());
     assert!(stack.overlays.is_empty());
     assert!(stack.paths.is_empty());
     assert!(stack.programs.is_empty());
@@ -866,6 +907,143 @@ fn expands_command_component_and_template_references() {
         command,
         "cargo run --manifest-path services/api/Cargo.toml --profile release"
     );
+}
+
+#[test]
+fn deserializes_and_validates_global_and_command_inputs() {
+    let stack: Stack = serde_json::from_value(json!({
+        "inputs": {
+            "environment": {
+                "description": "Deployment environment",
+                "choices": ["development", "production"]
+            }
+        },
+        "components": [{
+            "name": "api",
+            "commands": {
+                "deploy": {
+                    "command": "echo {{ inputs.environment }} {{ self.inputs.target }} {{ self.inputs.note }}",
+                    "inputs": {
+                        "target": {"choices": ["api", "worker"]},
+                        "note": {
+                            "description": "Optional release note",
+                            "nullable": true
+                        }
+                    }
+                },
+                "stop": "echo stop"
+            }
+        }]
+    }))
+    .unwrap();
+
+    assert!(!stack.inputs["environment"].nullable);
+    assert_eq!(
+        stack.inputs["environment"].description.as_deref(),
+        Some("Deployment environment")
+    );
+    assert_eq!(
+        stack.components[0].commands["deploy"].inputs().unwrap()["target"]
+            .choices
+            .as_ref()
+            .unwrap(),
+        &["api", "worker"]
+    );
+    assert_eq!(stack.components[0].commands["stop"].command(), "echo stop");
+    stack.validate().unwrap();
+}
+
+#[test]
+fn resolves_cli_inputs_and_enforces_required_nullable_and_choice_rules() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-input-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "inputs": {
+                "environment": {
+                    "description": "Deployment environment",
+                    "choices": ["development", "production"]
+                }
+            },
+            "components": [{
+                "name": "api",
+                "commands": {
+                    "deploy": {
+                        "command": "echo {{ inputs.environment }} {{ self.inputs.target }} [{{ self.inputs.note }}]",
+                        "inputs": {
+                            "target": {"choices": ["api", "worker"]},
+                            "note": {"nullable": true}
+                        }
+                    }
+                }
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let valid = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+        .args([
+            "deploy",
+            "api",
+            "--arg",
+            "environment",
+            "production",
+            "--arg",
+            "target",
+            "api",
+            "--dry-run",
+            "--verbose",
+        ])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert!(valid.status.success());
+    assert_eq!(
+        String::from_utf8(valid.stdout).unwrap(),
+        "🧪 Would run: `echo production api []`\n"
+    );
+
+    let missing = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+        .args(["deploy", "api", "--arg", "target", "api", "--dry-run"])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert_eq!(
+        String::from_utf8(missing.stderr).unwrap(),
+        "❌ Input 'environment' is required. Provide --arg environment <value> or use --interactive\n"
+    );
+
+    let invalid = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+        .args([
+            "run",
+            "c.api.deploy",
+            "--arg",
+            "environment",
+            "staging",
+            "--arg",
+            "target",
+            "api",
+            "--dry-run",
+        ])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8(invalid.stdout).unwrap().contains(
+        "Invalid value 'staging' for input 'environment'. Expected one of: development, production"
+    ));
+
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
