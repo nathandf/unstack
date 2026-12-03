@@ -34,7 +34,8 @@
       "rootDir": "services/api",
       "commands": {
         "start": {
-          "command": "echo Starting {{ self.name }} in {{ vars.environment }}"
+          "command": "echo Starting {{ self.name }} in {{ vars.environment }}",
+          "description": "Start the backend API"
         },
         "stop": {
           "command": "echo Stopping {{ self.name }}"
@@ -44,6 +45,7 @@
         },
         "greet": {
           "command": "echo {{ self.inputs.recipient }} {{ inputs.greeting }}",
+          "description": "Print a greeting for a selected recipient",
           "inputs": {
             "recipient": {
               "description": "Recipient to greet",
@@ -60,7 +62,8 @@
       "rootDir": "client",
       "commands": {
         "start": {
-          "command": "echo Starting {{ self.name }} in {{ vars.environment }}"
+          "command": "echo Starting {{ self.name }} in {{ vars.environment }}",
+          "description": "Start the frontend UI"
         },
         "stop": {
           "command": "echo Stopping {{ self.name }}"

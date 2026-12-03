@@ -19,6 +19,8 @@ pub enum ComponentCommand {
 #[serde(rename_all = "camelCase")]
 pub struct DetailedCommand {
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub inputs: IndexMap<String, InputDefinition>,
 }
@@ -35,6 +37,13 @@ impl ComponentCommand {
         match self {
             Self::Simple(_) => None,
             Self::Detailed(command) => Some(&command.inputs),
+        }
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        match self {
+            Self::Simple(_) => None,
+            Self::Detailed(command) => command.description.as_deref(),
         }
     }
 }

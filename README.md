@@ -112,6 +112,7 @@ components:
     commands:
       deploy:
         command: "deploy {{ self.inputs.target }} to {{ inputs.environment }} {{ self.inputs.note }}"
+        description: Deploy a component to an environment
         inputs:
           target:
             description: Component to deploy

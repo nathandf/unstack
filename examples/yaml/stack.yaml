@@ -30,12 +30,14 @@ components:
     commands:
       start:
         command: "echo Starting {{ self.name }} in {{ vars.environment }}"
+        description: Start the backend API
       stop:
         command: "echo Stopping {{ self.name }}"
       show-readme:
         command: "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
       greet:
         command: "echo {{ self.inputs.recipient }} {{ inputs.greeting }}"
+        description: Print a greeting for a selected recipient
         inputs:
           recipient:
             description: Recipient to greet
@@ -49,6 +51,7 @@ components:
     commands:
       start:
         command: "echo Starting {{ self.name }} in {{ vars.environment }}"
+        description: Start the frontend UI
       stop:
         command: "echo Stopping {{ self.name }}"
 

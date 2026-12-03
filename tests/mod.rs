@@ -923,6 +923,7 @@ fn deserializes_and_validates_global_and_command_inputs() {
             "commands": {
                 "deploy": {
                     "command": "echo {{ inputs.environment }} {{ self.inputs.target }} {{ self.inputs.note }}",
+                    "description": "Deploy the selected target",
                     "inputs": {
                         "target": {"choices": ["api", "worker"]},
                         "note": {
@@ -941,6 +942,10 @@ fn deserializes_and_validates_global_and_command_inputs() {
     assert_eq!(
         stack.inputs["environment"].description.as_deref(),
         Some("Deployment environment")
+    );
+    assert_eq!(
+        stack.components[0].commands["deploy"].description(),
+        Some("Deploy the selected target")
     );
     assert_eq!(
         stack.components[0].commands["deploy"].inputs().unwrap()["target"]
