@@ -1,11 +1,10 @@
-use std::{
-    collections::HashSet,
-    io::{self, Write},
-};
+use std::collections::HashSet;
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 
-use crate::{component::Component, input::InputOptions, stack::StackLoader};
+use crate::{
+    component::Component, confirmation::Confirmation, input::InputOptions, stack::StackLoader,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -136,13 +135,17 @@ impl LifecycleCli {
                 continue;
             }
 
-            let command_to_run = format!("set -e; {command}");
-            let confirmed = !self.prompt
-                || Self::prompt(
-                    &format!("Confirm to run the following command: {command_to_run}"),
-                    &["y"],
-                    &["n"],
-                )?;
+            let cli_confirmation = Confirmation::default();
+            let confirmation = expanded
+                .confirmation
+                .as_ref()
+                .or(self.prompt.then_some(&cli_confirmation));
+            let confirmed = match confirmation {
+                Some(confirmation) => {
+                    confirmation.prompt("command", &format!("{component_name}.{}", self.command))?
+                }
+                None => true,
+            };
 
             if confirmed {
                 stack.run_program_checks(
@@ -160,38 +163,6 @@ impl LifecycleCli {
         }
 
         Ok(())
-    }
-
-    fn prompt(message: &str, affirmations: &[&str], negations: &[&str]) -> Result<bool, String> {
-        if affirmations.is_empty() || negations.is_empty() {
-            return Err("Affirmations and negations must each have at least one item".to_owned());
-        }
-
-        let valid_options: Vec<&str> = affirmations
-            .iter()
-            .chain(negations.iter())
-            .copied()
-            .collect();
-        loop {
-            print!("{message}\n{valid_options:?}: ");
-            io::stdout()
-                .flush()
-                .map_err(|error| format!("failed to display prompt: {error}"))?;
-
-            let mut response = String::new();
-            io::stdin()
-                .read_line(&mut response)
-                .map_err(|error| format!("failed to read prompt response: {error}"))?;
-            let response = response.trim_end_matches(['\r', '\n']);
-
-            if affirmations.contains(&response) {
-                return Ok(true);
-            }
-            if negations.contains(&response) {
-                return Ok(false);
-            }
-            println!("Invalid option. Must provide one of the following: {valid_options:?}");
-        }
     }
 
     fn cli_error(message: &str) -> ! {

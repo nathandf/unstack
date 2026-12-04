@@ -1631,3 +1631,145 @@ fn strict_failure_prints_a_summary_and_returns_a_failure_status() {
     assert!(stdout.contains("0 succeeded, 0 allowed failures, 1 failed, 1 skipped"));
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn deserializes_command_and_sequence_confirmations() {
+    let stack: Stack = serde_json::from_value(json!({
+        "components": [{
+            "name": "api",
+            "commands": {
+                "deploy": {
+                    "command": "true",
+                    "confirmation": {
+                        "message": "Deploy the API?",
+                        "expect": "DEPLOY"
+                    }
+                }
+            }
+        }],
+        "sequences": {
+            "release": {
+                "confirmation": {},
+                "callables": ["c.api.deploy"]
+            }
+        }
+    }))
+    .unwrap();
+
+    let confirmation = stack.components[0].commands["deploy"]
+        .confirmation()
+        .unwrap();
+    assert_eq!(confirmation.message.as_deref(), Some("Deploy the API?"));
+    assert_eq!(confirmation.expect.as_deref(), Some("DEPLOY"));
+    assert_eq!(
+        stack.sequences["release"].confirmation,
+        Some(Confirmation::default())
+    );
+}
+
+#[test]
+fn detailed_command_requires_its_expected_confirmation_text() {
+    use std::{io::Write, process::Stdio};
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-command-confirmation-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "components": [{
+                "name": "api",
+                "commands": {
+                    "deploy": {
+                        "command": "touch confirmed",
+                        "confirmation": {"expect": "DEPLOY"}
+                    }
+                }
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let run = |input: &[u8]| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+            .args(["deploy", "api"])
+            .current_dir(&directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let declined = run(b"deploy\n");
+    assert!(declined.status.success());
+    assert!(!directory.join("confirmed").exists());
+
+    let output = run(b"DEPLOY\n");
+
+    assert!(output.status.success());
+    assert!(directory.join("confirmed").exists());
+    assert!(
+        String::from_utf8(output.stdout).unwrap().contains(
+            "Are you sure you want to run command api.deploy?\nType 'DEPLOY' to confirm:"
+        )
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn declining_sequence_confirmation_skips_its_commands() {
+    use std::{io::Write, process::Stdio};
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-sequence-confirmation-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "components": [{
+                "name": "api",
+                "commands": {"deploy": "touch deployed"}
+            }],
+            "sequences": {
+                "release": {
+                    "confirmation": {"message": "Release now?"},
+                    "callables": ["c.api.deploy"]
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+        .args(["run", "release"])
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"n\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(output.status.success());
+    assert!(!directory.join("deployed").exists());
+    assert!(stdout.contains("Release now? [y/N]:"));
+    assert!(stdout.contains("⏭️  release › api.deploy — skipped"));
+    std::fs::remove_dir_all(directory).unwrap();
+}

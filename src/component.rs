@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    confirmation::Confirmation,
     input::{InputDefinition, InputResolver},
     program::Program,
 };
@@ -21,6 +22,8 @@ pub struct DetailedCommand {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<Confirmation>,
     #[serde(default)]
     pub inputs: IndexMap<String, InputDefinition>,
 }
@@ -46,6 +49,13 @@ impl ComponentCommand {
             Self::Detailed(command) => command.description.as_deref(),
         }
     }
+
+    pub fn confirmation(&self) -> Option<&Confirmation> {
+        match self {
+            Self::Simple(_) => None,
+            Self::Detailed(command) => command.confirmation.as_ref(),
+        }
+    }
 }
 
 impl fmt::Display for ComponentCommand {
@@ -69,6 +79,7 @@ impl PartialEq<&str> for ComponentCommand {
 pub(crate) struct ExpandedCommand {
     pub command: String,
     pub programs: Vec<String>,
+    pub confirmation: Option<Confirmation>,
 }
 
 pub(crate) struct CommandContext<'a> {
@@ -205,7 +216,11 @@ impl Component {
         )?;
 
         self.ensure_variables_replaced(&command, command_name)?;
-        Ok(ExpandedCommand { command, programs })
+        Ok(ExpandedCommand {
+            command,
+            programs,
+            confirmation: self.commands[command_name].confirmation().cloned(),
+        })
     }
 
     pub(crate) fn expand_supporting_template(

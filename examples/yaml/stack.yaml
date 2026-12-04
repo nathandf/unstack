@@ -33,6 +33,9 @@ components:
         description: Start the backend API
       stop:
         command: "echo Stopping {{ self.name }}"
+        confirmation:
+          message: Stop the backend API?
+          expect: STOP
       show-readme:
         command: "{{ programs.shell }} -c 'echo {{ paths.readme }}'"
       greet:
@@ -64,6 +67,7 @@ sequences:
 
   restart:
     description: Restart the API and UI
+    confirmation: {}
     callables:
       - c.api.stop
       - c.ui.stop

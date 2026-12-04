@@ -329,6 +329,14 @@ impl Stack {
 
         for component in &self.components {
             for command_name in component.commands.keys() {
+                if let Some(confirmation) = component.commands[command_name].confirmation() {
+                    confirmation.validate().map_err(|error| {
+                        format!(
+                            "Invalid confirmation for command '{}.{command_name}': {error}",
+                            component.name
+                        )
+                    })?;
+                }
                 if let Some(inputs) = component.commands[command_name].inputs() {
                     for (name, input) in inputs {
                         input.validate(name)?;
@@ -344,7 +352,12 @@ impl Stack {
             }
         }
 
-        for sequence_name in self.sequences.keys() {
+        for (sequence_name, sequence) in &self.sequences {
+            if let Some(confirmation) = &sequence.confirmation {
+                confirmation.validate().map_err(|error| {
+                    format!("Invalid confirmation for sequence '{sequence_name}': {error}")
+                })?;
+            }
             self.validate_sequence(sequence_name, &mut Vec::new())?;
         }
 
@@ -510,6 +523,27 @@ impl Stack {
                     report.push(callable_name, active_sequences, ExecutionOutcome::WouldRun);
                     Ok(())
                 } else {
+                    if let Some(confirmation) = &expanded.confirmation {
+                        match confirmation.prompt("command", &callable_name) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                report.push(
+                                    callable_name,
+                                    active_sequences,
+                                    ExecutionOutcome::Skipped,
+                                );
+                                return Ok(());
+                            }
+                            Err(error) => {
+                                let index = report.push(
+                                    callable_name,
+                                    active_sequences,
+                                    ExecutionOutcome::Failed(error),
+                                );
+                                return Err(ExecutionFailure::definition(index));
+                            }
+                        }
+                    }
                     if let Err(error) = self.run_program_checks(
                         component,
                         &expanded.programs,
@@ -586,6 +620,34 @@ impl Stack {
                 return Err(ExecutionFailure::definition(index));
             }
         };
+
+        if !options.dry_run
+            && let Some(confirmation) = &sequence.confirmation
+        {
+            match confirmation.prompt("sequence", sequence_name) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let sequence_path = active_sequences
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::once(sequence_name.to_owned()))
+                        .collect::<Vec<_>>();
+                    let mut skipped_sequences = sequence_path.clone();
+                    for callable in &sequence.callables {
+                        self.mark_skipped(callable, &sequence_path, &mut skipped_sequences, report);
+                    }
+                    return Ok(());
+                }
+                Err(error) => {
+                    let index = report.push(
+                        format!("sequence.{sequence_name}"),
+                        active_sequences,
+                        ExecutionOutcome::Failed(error),
+                    );
+                    return Err(ExecutionFailure::definition(index));
+                }
+            }
+        }
 
         let show_progress = options.verbose || options.dry_run;
         if show_progress {

@@ -1,4 +1,5 @@
 pub mod component;
+pub mod confirmation;
 pub mod input;
 pub mod overlay;
 pub mod parsers;
@@ -12,6 +13,7 @@ use clap::{Arg, ArgAction, CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 
 pub use component::{Component, ComponentCommand, DetailedCommand};
+pub use confirmation::Confirmation;
 pub use input::{InputDefinition, InputOptions};
 pub use overlay::Overlay;
 pub use parsers::{
