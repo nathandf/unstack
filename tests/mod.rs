@@ -132,6 +132,7 @@ fn describe_has_its_own_help() {
 fn serializes_sequence_callables_as_strings() {
     let sequence: Sequence = serde_json::from_value(json!({
         "description": "Start the API and dependent services",
+        "aliases": ["up"],
         "continueOnError": true,
         "callables": ["c.api.start", "s.services"]
     }))
@@ -151,10 +152,12 @@ fn serializes_sequence_callables_as_strings() {
         sequence.description.as_deref(),
         Some("Start the API and dependent services")
     );
+    assert_eq!(sequence.aliases, ["up"]);
     assert_eq!(
         serde_json::to_value(&sequence).unwrap(),
         json!({
             "description": "Start the API and dependent services",
+            "aliases": ["up"],
             "continueOnError": true,
             "callables": ["component.api.start", "sequence.services"]
         })
@@ -309,7 +312,7 @@ fn completes_registered_component_names_by_prefix() {
             {"name": "web"}
         ],
         "sequences": {
-            "assemble": {"callables": []},
+            "assemble": {"aliases": ["build"], "callables": []},
             "deploy": {"callables": []}
         }
     }))
@@ -327,6 +330,10 @@ fn completes_registered_component_names_by_prefix() {
     assert_eq!(
         stack.sequence_name_candidates(std::ffi::OsStr::new("a")),
         ["assemble"]
+    );
+    assert_eq!(
+        stack.sequence_name_candidates(std::ffi::OsStr::new("b")),
+        ["build"]
     );
 }
 
@@ -689,6 +696,7 @@ fn describe_prints_descriptions_and_warns_when_missing() {
             ],
             "sequences": {
                 "start": {
+                    "aliases": ["up"],
                     "description": "Start all services",
                     "callables": []
                 },
@@ -711,7 +719,7 @@ fn describe_prints_descriptions_and_warns_when_missing() {
     );
 
     let sequence = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
-        .args(["describe", "sequence", "start"])
+        .args(["describe", "sequence", "up"])
         .current_dir(&directory)
         .output()
         .unwrap();
@@ -1466,6 +1474,81 @@ fn runs_nested_sequences_and_continues_after_command_failures() {
     assert_eq!(report.results[1].outcome, ExecutionOutcome::Succeeded);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "continued");
     std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn resolves_sequence_aliases_in_direct_and_nested_callables() {
+    let stack: Stack = serde_json::from_value(json!({
+        "components": [{
+            "name": "api",
+            "commands": {"start": "true"}
+        }],
+        "sequences": {
+            "start-services": {
+                "aliases": ["up"],
+                "callables": ["c.api.start"]
+            },
+            "wrapper": {
+                "callables": ["s.up"]
+            }
+        }
+    }))
+    .unwrap();
+
+    let (name, sequence) = stack.resolve_sequence("up").unwrap();
+    assert_eq!(name, "start-services");
+    assert_eq!(sequence.aliases, ["up"]);
+
+    let direct = stack.execute_callables(
+        &[Callable::Sequence("up".to_owned())],
+        RunOptions {
+            dry_run: true,
+            ..RunOptions::default()
+        },
+    );
+    assert_eq!(direct.results[0].sequence_path, ["start-services"]);
+
+    let nested = stack.execute_callables(
+        &[Callable::Sequence("wrapper".to_owned())],
+        RunOptions {
+            dry_run: true,
+            ..RunOptions::default()
+        },
+    );
+    assert_eq!(
+        nested.results[0].sequence_path,
+        ["wrapper", "start-services"]
+    );
+}
+
+#[test]
+fn rejects_duplicate_sequence_identifiers_and_alias_cycles() {
+    let duplicated: Stack = serde_json::from_value(json!({
+        "components": [{"name": "api"}],
+        "sequences": {
+            "first": {"aliases": ["shared"]},
+            "second": {"aliases": ["shared"]}
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        duplicated.validate().unwrap_err(),
+        "Sequence identifier 'shared' is duplicated by sequences 'first' and 'second'"
+    );
+
+    let cyclic: Stack = serde_json::from_value(json!({
+        "components": [{"name": "api"}],
+        "sequences": {
+            "cycle": {"aliases": ["again"], "callables": ["s.again"]}
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        cyclic
+            .run_callables(&[Callable::Sequence("again".to_owned())])
+            .unwrap_err(),
+        "Sequence cycle detected: cycle -> cycle"
+    );
 }
 
 #[test]

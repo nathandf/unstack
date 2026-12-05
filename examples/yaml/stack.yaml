@@ -61,6 +61,7 @@ components:
 sequences:
   start:
     description: Start the API and UI
+    aliases: [up]
     callables:
       - c.api.start
       - c.ui.start

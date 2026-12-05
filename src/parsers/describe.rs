@@ -39,11 +39,8 @@ impl DescribeCli {
                 );
             }
             DescribeCommand::Sequence { sequence } => {
-                let sequence_value = stack
-                    .sequences
-                    .get(sequence)
-                    .ok_or_else(|| format!("Sequence '{sequence}' does not exist"))?;
-                Self::show("sequence", sequence, sequence_value.description.as_deref());
+                let (name, sequence_value) = stack.resolve_sequence(sequence)?;
+                Self::show("sequence", name, sequence_value.description.as_deref());
             }
         }
         Ok(())
@@ -68,7 +65,7 @@ pub enum DescribeCommand {
 
     /// Show a sequence description
     Sequence {
-        /// Sequence name
+        /// Sequence name or alias
         #[arg(add = ArgValueCompleter::new(StackLoader::complete_sequence_names))]
         sequence: String,
     },

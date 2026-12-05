@@ -242,10 +242,44 @@ impl Stack {
     pub fn sequence_name_candidates(&self, current: &std::ffi::OsStr) -> Vec<String> {
         let current = current.to_string_lossy();
         self.sequences
-            .keys()
+            .iter()
+            .flat_map(|(name, sequence)| std::iter::once(name).chain(sequence.aliases.iter()))
             .filter(|name| name.starts_with(current.as_ref()))
             .cloned()
             .collect()
+    }
+
+    fn sequence_identifiers(&self) -> Result<HashMap<&str, &str>, String> {
+        let mut identifiers = HashMap::new();
+        for (name, sequence) in &self.sequences {
+            if name.trim().is_empty() {
+                return Err("Sequence names must be non-empty strings".to_owned());
+            }
+            for identifier in std::iter::once(name.as_str())
+                .chain(sequence.aliases.iter().map(|alias| alias.as_str()))
+            {
+                if identifier.trim().is_empty() {
+                    return Err(format!(
+                        "Aliases for sequence '{name}' must be non-empty strings"
+                    ));
+                }
+                if let Some(existing) = identifiers.insert(identifier, name.as_str()) {
+                    return Err(format!(
+                        "Sequence identifier '{identifier}' is duplicated by sequences '{existing}' and '{name}'"
+                    ));
+                }
+            }
+        }
+        Ok(identifiers)
+    }
+
+    pub fn resolve_sequence(&self, identifier: &str) -> Result<(&str, &Sequence), String> {
+        let identifiers = self.sequence_identifiers()?;
+        let name = identifiers
+            .get(identifier)
+            .copied()
+            .ok_or_else(|| format!("Sequence '{identifier}' does not exist"))?;
+        Ok((name, &self.sequences[name]))
     }
 
     pub fn resolve_components(
@@ -321,6 +355,7 @@ impl Stack {
             self.resolved_overlay_path(name)?;
         }
         self.validate_component_identifiers()?;
+        self.sequence_identifiers()?;
         for (name, input) in &self.inputs {
             input.validate(name)?;
         }
@@ -593,6 +628,18 @@ impl Stack {
         options: RunOptions,
         report: &mut ExecutionReport,
     ) -> Result<(), ExecutionFailure> {
+        let requested_name = sequence_name;
+        let (sequence_name, sequence) = match self.resolve_sequence(requested_name) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let index = report.push(
+                    format!("sequence.{requested_name}"),
+                    active_sequences,
+                    ExecutionOutcome::Failed(error),
+                );
+                return Err(ExecutionFailure::definition(index));
+            }
+        };
         if let Some(position) = active_sequences
             .iter()
             .position(|active| active == sequence_name)
@@ -607,19 +654,6 @@ impl Stack {
             );
             return Err(ExecutionFailure::definition(index));
         }
-
-        let sequence = match self.sequences.get(sequence_name) {
-            Some(sequence) => sequence,
-            None => {
-                let error = format!("Sequence '{sequence_name}' does not exist");
-                let index = report.push(
-                    format!("sequence.{sequence_name}"),
-                    active_sequences,
-                    ExecutionOutcome::Failed(error.clone()),
-                );
-                return Err(ExecutionFailure::definition(index));
-            }
-        };
 
         if !options.dry_run
             && let Some(confirmation) = &sequence.confirmation
@@ -715,13 +749,16 @@ impl Stack {
                 );
             }
             Callable::Sequence(sequence_name) => {
-                let Some(sequence) = self.sequences.get(sequence_name) else {
-                    report.push(
-                        format!("sequence.{sequence_name}"),
-                        sequence_path,
-                        ExecutionOutcome::Skipped,
-                    );
-                    return;
+                let (sequence_name, sequence) = match self.resolve_sequence(sequence_name) {
+                    Ok(resolved) => resolved,
+                    Err(_) => {
+                        report.push(
+                            format!("sequence.{sequence_name}"),
+                            sequence_path,
+                            ExecutionOutcome::Skipped,
+                        );
+                        return;
+                    }
                 };
                 if active_sequences
                     .iter()
@@ -766,9 +803,7 @@ impl Stack {
         sequence_name: &str,
         active_sequences: &mut Vec<String>,
     ) -> Result<(), String> {
-        if sequence_name.trim().is_empty() {
-            return Err("Sequence names must be non-empty strings".to_owned());
-        }
+        let (sequence_name, sequence) = self.resolve_sequence(sequence_name)?;
         if let Some(position) = active_sequences
             .iter()
             .position(|active| active == sequence_name)
@@ -778,10 +813,6 @@ impl Stack {
             return Err(format!("Sequence cycle detected: {}", cycle.join(" -> ")));
         }
 
-        let sequence = self
-            .sequences
-            .get(sequence_name)
-            .ok_or_else(|| format!("Sequence '{sequence_name}' does not exist"))?;
         active_sequences.push(sequence_name.to_owned());
         let result = (|| {
             for callable in &sequence.callables {
