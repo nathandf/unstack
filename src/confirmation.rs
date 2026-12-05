@@ -35,11 +35,22 @@ impl Confirmation {
 
         match self.expect.as_deref() {
             Some(expected) => {
-                print!("{message}\nType '{expected}' to confirm: ");
-                io::stdout()
-                    .flush()
-                    .map_err(|error| format!("failed to display confirmation prompt: {error}"))?;
-                Ok(Self::read_response()? == expected)
+                println!("{message}");
+                loop {
+                    print!("Type '{expected}' to confirm, or press Enter to abort: ");
+                    io::stdout().flush().map_err(|error| {
+                        format!("failed to display confirmation prompt: {error}")
+                    })?;
+                    let response = Self::read_response()?;
+                    if response == expected {
+                        return Ok(true);
+                    }
+                    if response.is_empty() {
+                        eprintln!("🛑 Aborted: {kind} {name} was not run.");
+                        return Ok(false);
+                    }
+                    eprintln!("Confirmation did not match. Try again.");
+                }
             }
             None => loop {
                 print!("{message} [y/N]: ");
@@ -48,7 +59,10 @@ impl Confirmation {
                     .map_err(|error| format!("failed to display confirmation prompt: {error}"))?;
                 match Self::read_response()?.to_ascii_lowercase().as_str() {
                     "y" | "yes" => return Ok(true),
-                    "" | "n" | "no" => return Ok(false),
+                    "" | "n" | "no" => {
+                        eprintln!("🛑 Aborted: {kind} {name} was not run.");
+                        return Ok(false);
+                    }
                     _ => eprintln!("Please enter 'y' or 'n'."),
                 }
             },

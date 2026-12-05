@@ -1703,23 +1703,32 @@ fn detailed_command_requires_its_expected_confirmation_text() {
             .current_dir(&directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         child.stdin.take().unwrap().write_all(input).unwrap();
         child.wait_with_output().unwrap()
     };
 
-    let declined = run(b"deploy\n");
+    let declined = run(b"deploy\n\n");
     assert!(declined.status.success());
     assert!(!directory.join("confirmed").exists());
+    let declined_stderr = String::from_utf8(declined.stderr).unwrap();
+    assert!(declined_stderr.contains("Confirmation did not match. Try again."));
+    assert!(declined_stderr.contains("🛑 Aborted: command api.deploy was not run."));
 
-    let output = run(b"DEPLOY\n");
+    let output = run(b"deploy\nDEPLOY\n");
 
     assert!(output.status.success());
     assert!(directory.join("confirmed").exists());
     assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Confirmation did not match. Try again.")
+    );
+    assert!(
         String::from_utf8(output.stdout).unwrap().contains(
-            "Are you sure you want to run command api.deploy?\nType 'DEPLOY' to confirm:"
+            "Are you sure you want to run command api.deploy?\nType 'DEPLOY' to confirm, or press Enter to abort:"
         )
     );
     std::fs::remove_dir_all(directory).unwrap();
@@ -1761,15 +1770,18 @@ fn declining_sequence_confirmation_skips_its_commands() {
         .current_dir(&directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     child.stdin.take().unwrap().write_all(b"n\n").unwrap();
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
 
     assert!(output.status.success());
     assert!(!directory.join("deployed").exists());
     assert!(stdout.contains("Release now? [y/N]:"));
     assert!(stdout.contains("⏭️  release › api.deploy — skipped"));
+    assert!(stderr.contains("🛑 Aborted: sequence release was not run."));
     std::fs::remove_dir_all(directory).unwrap();
 }
