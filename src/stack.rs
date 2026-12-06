@@ -3,6 +3,7 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use clap::ValueEnum;
@@ -16,6 +17,7 @@ use crate::{
     overlay::{Overlay, StackOverlay},
     program::Program,
     sequence::{Callable, ExecutionOutcome, ExecutionReport, RunOptions, Sequence},
+    settings::StackSettings,
 };
 
 pub const STACK_FILE_NAME: &str = "stack.json";
@@ -52,6 +54,8 @@ impl StackFormat {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Stack {
+    #[serde(default, skip_serializing_if = "StackSettings::is_empty")]
+    pub config: StackSettings,
     #[serde(default)]
     pub vars: IndexMap<String, String>,
     #[serde(default)]
@@ -100,6 +104,80 @@ impl Stack {
         overlay
             .resolved_path(&self.stack_directory)
             .map_err(|error| format!("Invalid overlay '{name}': {error}"))
+    }
+
+    pub fn autodetect_overlay(&self) -> Result<Option<String>, String> {
+        let Some(settings) = self
+            .config
+            .overlay_autodetect
+            .as_ref()
+            .filter(|settings| settings.enabled)
+        else {
+            return Ok(None);
+        };
+
+        let mut matches = Vec::new();
+        for (name, overlay) in &self.overlays {
+            if overlay.autodetect_checks.is_empty() {
+                continue;
+            }
+
+            let mut matched = true;
+            for check in &overlay.autodetect_checks {
+                if check.trim().is_empty() {
+                    return Err(format!(
+                        "Autodetect checks for overlay '{name}' must be non-empty commands"
+                    ));
+                }
+                let output = Command::new("sh")
+                    .arg("-c")
+                    .arg(check)
+                    .current_dir(&self.stack_directory)
+                    .output()
+                    .map_err(|error| {
+                        format!("Could not run autodetect check for overlay '{name}': {error}")
+                    })?;
+                match output.status.code() {
+                    Some(0) => {}
+                    Some(1) => {
+                        matched = false;
+                        break;
+                    }
+                    Some(code) => {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let detail = stderr.trim();
+                        let detail = if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {detail}")
+                        };
+                        return Err(format!(
+                            "Autodetect check for overlay '{name}' exited with status {code}: {check}{detail}"
+                        ));
+                    }
+                    None => {
+                        return Err(format!(
+                            "Autodetect check for overlay '{name}' was terminated: {check}"
+                        ));
+                    }
+                }
+            }
+            if matched {
+                matches.push(name.clone());
+            }
+        }
+
+        match matches.as_slice() {
+            [name] => Ok(Some(name.clone())),
+            [] if settings.required => {
+                Err("Overlay autodetection did not match any configured overlay".to_owned())
+            }
+            [] => Ok(None),
+            _ => Err(format!(
+                "Overlay autodetection matched multiple overlays: {}. Select one explicitly with --overlay",
+                matches.join(", ")
+            )),
+        }
     }
 
     pub fn template_vars(&self) -> Vec<(String, String)> {
@@ -348,11 +426,20 @@ impl Stack {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        for name in self.overlays.keys() {
+        for (name, overlay) in &self.overlays {
             if name.trim().is_empty() {
                 return Err("Overlay names must not be empty".to_owned());
             }
             self.resolved_overlay_path(name)?;
+            if overlay
+                .autodetect_checks
+                .iter()
+                .any(|check| check.trim().is_empty())
+            {
+                return Err(format!(
+                    "Autodetect checks for overlay '{name}' must be non-empty commands"
+                ));
+            }
         }
         self.validate_component_identifiers()?;
         self.sequence_identifiers()?;
@@ -850,6 +937,7 @@ pub struct StackLoader {
     path: Option<PathBuf>,
     directory: PathBuf,
     selected_overlays: Vec<String>,
+    autodetect_overlays: bool,
 }
 
 impl Default for StackLoader {
@@ -864,6 +952,7 @@ impl StackLoader {
             path: None,
             directory: PathBuf::from("."),
             selected_overlays: Vec::new(),
+            autodetect_overlays: true,
         }
     }
 
@@ -872,6 +961,7 @@ impl StackLoader {
             path: Some(path.into()),
             directory: PathBuf::from("."),
             selected_overlays: Vec::new(),
+            autodetect_overlays: true,
         }
     }
 
@@ -880,6 +970,7 @@ impl StackLoader {
             path: None,
             directory: directory.into(),
             selected_overlays: Vec::new(),
+            autodetect_overlays: true,
         }
     }
 
@@ -889,6 +980,11 @@ impl StackLoader {
 
     pub fn with_overlays(mut self, overlays: Vec<String>) -> Self {
         self.selected_overlays = overlays;
+        self
+    }
+
+    pub fn with_overlay_autodetect(mut self, enabled: bool) -> Self {
+        self.autodetect_overlays = enabled;
         self
     }
 
@@ -926,7 +1022,13 @@ impl StackLoader {
     pub fn load(&self) -> Result<Stack, String> {
         let mut stack = self.load_base()?;
 
-        for overlay_name in &self.selected_overlays {
+        let overlay_names = if self.selected_overlays.is_empty() && self.autodetect_overlays {
+            stack.autodetect_overlay()?.into_iter().collect()
+        } else {
+            self.selected_overlays.clone()
+        };
+
+        for overlay_name in &overlay_names {
             let overlay_path = stack.resolved_overlay_path(overlay_name)?;
             let contents = fs::read_to_string(&overlay_path).map_err(|error| {
                 format!(
@@ -976,6 +1078,17 @@ impl StackLoader {
         if self.has_selected_overlays() {
             return Err("Cannot modify the base stack while overlays are applied".to_owned());
         }
+        if self.autodetect_overlays
+            && stack
+                .config
+                .overlay_autodetect
+                .as_ref()
+                .is_some_and(|settings| settings.enabled)
+        {
+            return Err(
+                "Cannot modify the base stack while overlay autodetection is enabled".to_owned(),
+            );
+        }
         let path = self.path()?;
         fs::write(&path, Self::serialize(&path, stack)?)
             .map_err(|error| format!("could not write {}: {error}", path.display()))
@@ -984,6 +1097,7 @@ impl StackLoader {
     pub fn initialize(&self) -> Result<PathBuf, String> {
         let path = self.path()?;
         let stack = Stack {
+            config: StackSettings::default(),
             vars: IndexMap::new(),
             inputs: IndexMap::new(),
             overlays: IndexMap::new(),
@@ -1011,7 +1125,7 @@ impl StackLoader {
     }
 
     pub fn complete_component_names(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
-        let Ok(stack) = Self::new().load() else {
+        let Ok(stack) = Self::new().with_overlay_autodetect(false).load() else {
             return Vec::new();
         };
 
@@ -1023,7 +1137,7 @@ impl StackLoader {
     }
 
     pub fn complete_sequence_names(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
-        let Ok(stack) = Self::new().load() else {
+        let Ok(stack) = Self::new().with_overlay_autodetect(false).load() else {
             return Vec::new();
         };
 

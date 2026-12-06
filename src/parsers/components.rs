@@ -58,6 +58,14 @@ impl ComponentsCli {
         {
             return Err("Cannot modify the base stack while overlays are applied".to_owned());
         }
+        let stack_loader = if matches!(
+            &command,
+            Some(ComponentsCommand::Register { .. } | ComponentsCommand::Unregister { .. })
+        ) {
+            stack_loader.with_overlay_autodetect(false)
+        } else {
+            stack_loader
+        };
         let mut stack = stack_loader.load()?;
 
         match command {

@@ -482,6 +482,149 @@ fn deserializes_named_overlays_and_resolves_their_paths() {
 }
 
 #[test]
+fn overlay_autodetect_configuration_has_safe_defaults() {
+    let defaults: OverlayAutodetect = serde_json::from_value(json!({})).unwrap();
+    assert!(!defaults.enabled);
+    assert!(defaults.required);
+
+    let stack: Stack = serde_json::from_value(json!({
+        "components": [{"name": "api"}]
+    }))
+    .unwrap();
+    assert!(stack.config.overlay_autodetect.is_none());
+
+    let stack: Stack = serde_json::from_value(json!({
+        "config": {"overlayAutodetect": {"enabled": true}},
+        "overlays": {
+            "local": {
+                "path": "local.yaml",
+                "autodetectChecks": ["true"]
+            }
+        },
+        "components": [{"name": "api"}]
+    }))
+    .unwrap();
+    let settings = stack.config.overlay_autodetect.unwrap();
+    assert!(settings.enabled);
+    assert!(settings.required);
+    assert_eq!(stack.overlays["local"].autodetect_checks, ["true"]);
+}
+
+#[test]
+fn autodetects_an_overlay_from_checks_run_in_the_stack_directory() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-overlay-autodetect-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("overlays")).unwrap();
+    std::fs::write(directory.join("detect-local"), "").unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "config": {"overlayAutodetect": {"enabled": true}},
+            "overlays": {
+                "local": {
+                    "path": "overlays/local.yaml",
+                    "autodetectChecks": ["test -f detect-local", "test ! -f missing"]
+                },
+                "other": {
+                    "path": "overlays/other.yaml",
+                    "autodetectChecks": ["false"]
+                }
+            },
+            "components": [{
+                "name": "api",
+                "commands": {"start": "echo base"}
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("overlays/local.yaml"),
+        "components:\n  - name: api\n    commands:\n      start: echo local\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("overlays/other.yaml"),
+        "components:\n  - name: api\n    commands:\n      start: echo other\n",
+    )
+    .unwrap();
+
+    let loader = StackLoader::in_directory(&directory);
+    assert_eq!(
+        loader.load().unwrap().components[0].commands["start"],
+        "echo local"
+    );
+
+    let explicit = loader
+        .with_overlays(vec!["other".to_owned()])
+        .load()
+        .unwrap();
+    assert_eq!(explicit.components[0].commands["start"], "echo other");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn enforces_required_and_unambiguous_overlay_autodetection() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-overlay-autodetect-errors-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(STACK_FILE_NAME);
+    let write_stack = |required: bool, first: &str, second: &str| {
+        std::fs::write(
+            &path,
+            serde_json::to_string(&json!({
+                "config": {
+                    "overlayAutodetect": {"enabled": true, "required": required}
+                },
+                "overlays": {
+                    "first": {"path": "first.yaml", "autodetectChecks": [first]},
+                    "second": {"path": "second.yaml", "autodetectChecks": [second]}
+                },
+                "components": [{"name": "api"}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+
+    write_stack(true, "false", "false");
+    assert_eq!(
+        StackLoader::at(&path).load().unwrap_err(),
+        "Overlay autodetection did not match any configured overlay"
+    );
+
+    write_stack(false, "false", "false");
+    assert_eq!(StackLoader::at(&path).load().unwrap().components.len(), 1);
+
+    write_stack(true, "true", "true");
+    assert_eq!(
+        StackLoader::at(&path).load().unwrap_err(),
+        "Overlay autodetection matched multiple overlays: first, second. Select one explicitly with --overlay"
+    );
+
+    write_stack(true, "exit 2", "false");
+    assert!(
+        StackLoader::at(&path)
+            .load()
+            .unwrap_err()
+            .contains("Autodetect check for overlay 'first' exited with status 2")
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn applies_partial_overlays_in_the_requested_order() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

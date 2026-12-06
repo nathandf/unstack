@@ -1,4 +1,10 @@
 {
+  "config": {
+    "overlayAutodetect": {
+      "enabled": true,
+      "required": false
+    }
+  },
   "vars": {
     "environment": "development"
   },
@@ -11,7 +17,8 @@
   "overlays": {
     "local": {
       "path": "unstack/overlays/local.overlay.yaml",
-      "description": "Local development overrides"
+      "description": "Local development overrides",
+      "autodetectChecks": ["test -f .unstack-local"]
     }
   },
   "path": {

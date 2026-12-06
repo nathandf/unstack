@@ -5,6 +5,7 @@ pub mod overlay;
 pub mod parsers;
 pub mod program;
 pub mod sequence;
+pub mod settings;
 pub mod stack;
 
 use std::{env, ffi::OsString};
@@ -27,6 +28,7 @@ pub use program::Program;
 pub use sequence::{
     Callable, ExecutionOutcome, ExecutionReport, ExecutionResult, RunOptions, Sequence,
 };
+pub use settings::{OverlayAutodetect, StackSettings};
 pub use stack::{
     STACK_FILE_NAME, STACK_FILE_NAMES, STACK_YAML_FILE_NAME, STACK_YML_FILE_NAME, Stack,
     StackFormat, StackLoader,
