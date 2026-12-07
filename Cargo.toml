@@ -1,6 +1,6 @@
 [package]
 name = "unstack"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 description = "Unstack CLI is a component-aware task runner and developer tooling harness for defining, composing, and running project workflows."
 license = "MIT OR Apache-2.0"

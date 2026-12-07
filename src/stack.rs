@@ -110,7 +110,8 @@ impl Stack {
     pub fn autodetect_overlay(&self) -> Result<Option<String>, String> {
         let Some(settings) = self
             .config
-            .overlay_autodetect
+            .overlays
+            .autodetect
             .as_ref()
             .filter(|settings| settings.enabled)
         else {
@@ -1049,6 +1050,18 @@ impl StackLoader {
                     .collect()
             };
 
+        if !stack.config.overlays.allow_multiple && applied_overlays.len() > 1 {
+            return Err(format!(
+                "This stack allows only one overlay, but {} were selected: {}",
+                applied_overlays.len(),
+                applied_overlays
+                    .iter()
+                    .map(|overlay| overlay.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+
         for applied_overlay in &applied_overlays {
             let overlay_name = &applied_overlay.name;
             let overlay_path = stack.resolved_overlay_path(overlay_name)?;
@@ -1107,7 +1120,8 @@ impl StackLoader {
         if self.autodetect_overlays
             && stack
                 .config
-                .overlay_autodetect
+                .overlays
+                .autodetect
                 .as_ref()
                 .is_some_and(|settings| settings.enabled)
         {

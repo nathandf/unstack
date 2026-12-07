@@ -1,8 +1,11 @@
 {
   "config": {
-    "overlayAutodetect": {
-      "enabled": true,
-      "required": false
+    "overlays": {
+      "allowMultiple": false,
+      "autodetect": {
+        "enabled": true,
+        "required": false
+      }
     }
   },
   "vars": {

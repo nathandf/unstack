@@ -491,10 +491,14 @@ fn overlay_autodetect_configuration_has_safe_defaults() {
         "components": [{"name": "api"}]
     }))
     .unwrap();
-    assert!(stack.config.overlay_autodetect.is_none());
+    assert!(stack.config.overlays.autodetect.is_none());
+    assert!(stack.config.overlays.allow_multiple);
 
     let stack: Stack = serde_json::from_value(json!({
-        "config": {"overlayAutodetect": {"enabled": true}},
+        "config": {"overlays": {
+            "allowMultiple": false,
+            "autodetect": {"enabled": true}
+        }},
         "overlays": {
             "local": {
                 "path": "local.yaml",
@@ -504,10 +508,47 @@ fn overlay_autodetect_configuration_has_safe_defaults() {
         "components": [{"name": "api"}]
     }))
     .unwrap();
-    let settings = stack.config.overlay_autodetect.unwrap();
+    assert!(!stack.config.overlays.allow_multiple);
+    let settings = stack.config.overlays.autodetect.unwrap();
     assert!(settings.enabled);
     assert!(settings.required);
     assert_eq!(stack.overlays["local"].autodetect_checks, ["true"]);
+}
+
+#[test]
+fn rejects_multiple_explicit_overlays_when_the_stack_disallows_them() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-single-overlay-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "config": {"overlays": {"allowMultiple": false}},
+            "overlays": {
+                "local": {"path": "local.yaml"},
+                "secrets": {"path": "secrets.yaml"}
+            },
+            "components": [{"name": "api"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let error = StackLoader::in_directory(&directory)
+        .with_overlays(vec!["local".to_owned(), "secrets".to_owned()])
+        .load()
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "This stack allows only one overlay, but 2 were selected: local, secrets"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -525,7 +566,7 @@ fn autodetects_an_overlay_from_checks_run_in_the_stack_directory() {
     std::fs::write(
         directory.join(STACK_FILE_NAME),
         serde_json::to_string(&json!({
-            "config": {"overlayAutodetect": {"enabled": true}},
+            "config": {"overlays": {"autodetect": {"enabled": true}}},
             "overlays": {
                 "local": {
                     "path": "overlays/local.yaml",
@@ -643,9 +684,9 @@ fn enforces_required_and_unambiguous_overlay_autodetection() {
         std::fs::write(
             &path,
             serde_json::to_string(&json!({
-                "config": {
-                    "overlayAutodetect": {"enabled": true, "required": required}
-                },
+                "config": {"overlays": {
+                    "autodetect": {"enabled": true, "required": required}
+                }},
                 "overlays": {
                     "first": {"path": "first.yaml", "autodetectChecks": [first]},
                     "second": {"path": "second.yaml", "autodetectChecks": [second]}

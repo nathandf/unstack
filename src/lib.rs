@@ -30,7 +30,7 @@ pub use runtime::{AppliedOverlay, LoadedStack, OverlaySource, RuntimeState, Stac
 pub use sequence::{
     Callable, ExecutionOutcome, ExecutionReport, ExecutionResult, RunOptions, Sequence,
 };
-pub use settings::{OverlayAutodetect, StackSettings};
+pub use settings::{OverlayAutodetect, OverlaySettings, StackSettings};
 pub use stack::{
     STACK_FILE_NAME, STACK_FILE_NAMES, STACK_YAML_FILE_NAME, STACK_YML_FILE_NAME, Stack,
     StackFormat, StackLoader,
