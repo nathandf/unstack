@@ -23,6 +23,7 @@ pub use parsers::{
     describe::{DescribeCli, DescribeCommand},
     init::InitCli,
     life_cycle::LifecycleCli,
+    overlays::{OverlaysCli, OverlaysCommand},
     run::RunCli,
 };
 pub use program::Program;
@@ -79,6 +80,14 @@ impl Unstack {
                     std::iter::once(OsString::from("unstack run")).chain(args.into_iter().skip(2));
 
                 RunCli::try_parse_from(run_args)
+                    .unwrap_or_else(|error| error.exit())
+                    .run(&mut runtime)
+            }
+            Some("overlays") => {
+                let overlays_args = std::iter::once(OsString::from("unstack overlays"))
+                    .chain(args.into_iter().skip(2));
+
+                OverlaysCli::try_parse_from(overlays_args)
                     .unwrap_or_else(|error| error.exit())
                     .run(&mut runtime)
             }
@@ -149,6 +158,7 @@ impl Unstack {
             .subcommand(InitCli::command().name("init"))
             .subcommand(ComponentsCli::command().name("components"))
             .subcommand(DescribeCli::command().name("describe"))
+            .subcommand(OverlaysCli::command().name("overlays"))
             .subcommand(RunCli::command().name("run"))
             .allow_external_subcommands(true)
     }

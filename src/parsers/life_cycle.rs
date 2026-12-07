@@ -13,7 +13,7 @@ use crate::{
 #[command(
     name = "unstack",
     about = "Run commands from a stack file directly against one or more components",
-    after_help = "Global options:\n  -O, --overlay <NAME>  Apply a named overlay; may be supplied multiple times\n\nManagement commands:\n  init        Create a new stack file\n  components  Manage configured components\n  describe    Show a component or sequence description\n  run         Run sequences and component commands\n\nRun 'unstack <management-command> --help' for more information."
+    after_help = "Global options:\n  -O, --overlay <NAME>  Apply a named overlay; may be supplied multiple times\n\nManagement commands:\n  init        Create a new stack file\n  components  Manage configured components\n  describe    Show a component or sequence description\n  overlays    Inspect and manage configured overlays\n  run         Run sequences and component commands\n\nRun 'unstack <management-command> --help' for more information."
 )]
 pub struct LifecycleCli {
     /// The command to run over the selected components

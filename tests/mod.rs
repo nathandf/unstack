@@ -129,6 +129,18 @@ fn describe_has_its_own_help() {
 }
 
 #[test]
+fn overlays_has_its_own_detect_command() {
+    let cli = OverlaysCli::try_parse_from(["unstack overlays", "detect"]).unwrap();
+    assert!(matches!(cli.command, OverlaysCommand::Detect));
+
+    let error = OverlaysCli::try_parse_from(["unstack overlays", "--help"]).unwrap_err();
+    let help = error.to_string();
+    assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+    assert!(help.contains("Usage: unstack overlays <COMMAND>"));
+    assert!(help.contains("detect"));
+}
+
+#[test]
 fn serializes_sequence_callables_as_strings() {
     let sequence: Sequence = serde_json::from_value(json!({
         "description": "Start the API and dependent services",
@@ -345,7 +357,7 @@ fn completion_model_contains_management_commands() {
         .map(clap::Command::get_name)
         .collect();
 
-    assert_eq!(names, ["init", "components", "describe", "run"]);
+    assert_eq!(names, ["init", "components", "describe", "overlays", "run"]);
 }
 
 #[test]
@@ -358,6 +370,7 @@ fn root_help_emphasizes_lifecycle_commands() {
     assert!(help.contains("Usage: unstack [OPTIONS] <COMMAND> [COMPONENTS]..."));
     assert!(help.contains("Management commands:"));
     assert!(help.contains("init"));
+    assert!(help.contains("overlays"));
     assert!(help.contains("unstack <management-command> --help"));
 }
 
@@ -548,6 +561,58 @@ fn rejects_multiple_explicit_overlays_when_the_stack_disallows_them() {
         error,
         "This stack allows only one overlay, but 2 were selected: local, secrets"
     );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn overlays_detect_prints_every_matching_overlay() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = env::temp_dir().join(format!(
+        "unstack-overlays-detect-test-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("local-marker"), "").unwrap();
+    std::fs::write(
+        directory.join(STACK_FILE_NAME),
+        serde_json::to_string(&json!({
+            "config": {"overlays": {
+                "allowMultiple": false,
+                "autodetect": {"enabled": true, "required": true}
+            }},
+            "overlays": {
+                "local": {
+                    "path": "local.yaml",
+                    "autodetectChecks": ["test -f local-marker", "true"]
+                },
+                "always": {
+                    "path": "always.yaml",
+                    "autodetectChecks": ["true"]
+                },
+                "miss": {
+                    "path": "miss.yaml",
+                    "autodetectChecks": ["true", "false"]
+                },
+                "manual": {"path": "manual.yaml"}
+            },
+            "components": [{"name": "api"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
+        .args(["overlays", "detect"])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "local\nalways\n");
+    assert!(output.stderr.is_empty());
     std::fs::remove_dir_all(directory).unwrap();
 }
 

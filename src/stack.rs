@@ -118,6 +118,21 @@ impl Stack {
             return Ok(None);
         };
 
+        let matches = self.detect_overlays()?;
+        match matches.as_slice() {
+            [name] => Ok(Some(name.clone())),
+            [] if settings.required => {
+                Err("Overlay autodetection did not match any configured overlay".to_owned())
+            }
+            [] => Ok(None),
+            _ => Err(format!(
+                "Overlay autodetection matched multiple overlays: {}. Select one explicitly with --overlay",
+                matches.join(", ")
+            )),
+        }
+    }
+
+    pub fn detect_overlays(&self) -> Result<Vec<String>, String> {
         let mut matches = Vec::new();
         for (name, overlay) in &self.overlays {
             if overlay.autodetect_checks.is_empty() {
@@ -168,18 +183,7 @@ impl Stack {
                 matches.push(name.clone());
             }
         }
-
-        match matches.as_slice() {
-            [name] => Ok(Some(name.clone())),
-            [] if settings.required => {
-                Err("Overlay autodetection did not match any configured overlay".to_owned())
-            }
-            [] => Ok(None),
-            _ => Err(format!(
-                "Overlay autodetection matched multiple overlays: {}. Select one explicitly with --overlay",
-                matches.join(", ")
-            )),
-        }
+        Ok(matches)
     }
 
     pub fn template_vars(&self) -> Vec<(String, String)> {
