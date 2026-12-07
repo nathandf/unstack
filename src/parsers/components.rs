@@ -7,6 +7,7 @@ use dialoguer::Select;
 use crate::{
     component::Component,
     input::InputOptions,
+    runtime::{RuntimeState, StackLoadMode},
     stack::{Stack, StackLoader},
 };
 
@@ -32,47 +33,36 @@ pub struct ComponentsCli {
     /// Prompts for missing input values on an interactively selected command
     #[arg(long, global = true)]
     pub interactive: bool,
-
-    #[arg(skip)]
-    stack_loader: StackLoader,
 }
 
 impl ComponentsCli {
-    pub(crate) fn with_stack_loader(mut self, stack_loader: StackLoader) -> Self {
-        self.stack_loader = stack_loader;
-        self
-    }
-
-    pub fn run(self) -> Result<(), String> {
+    pub fn run(self, runtime: &mut RuntimeState) -> Result<(), String> {
         let Self {
             command,
             input_args,
             interactive,
-            stack_loader,
         } = self;
-        if stack_loader.has_selected_overlays()
-            && matches!(
-                &command,
-                Some(ComponentsCommand::Register { .. } | ComponentsCommand::Unregister { .. })
-            )
-        {
-            return Err("Cannot modify the base stack while overlays are applied".to_owned());
-        }
-        let stack_loader = if matches!(
+        let mutates_base = matches!(
             &command,
             Some(ComponentsCommand::Register { .. } | ComponentsCommand::Unregister { .. })
-        ) {
-            stack_loader.with_overlay_autodetect(false)
+        );
+        if runtime.has_selected_overlays() && mutates_base {
+            return Err("Cannot modify the base stack while overlays are applied".to_owned());
+        }
+        let mode = if mutates_base {
+            StackLoadMode::Base
         } else {
-            stack_loader
+            StackLoadMode::Effective
         };
-        let mut stack = stack_loader.load()?;
+        runtime.ensure_stack_loaded(mode)?;
 
         match command {
-            None => {
-                Self::run_interactive(&stack, InputOptions::from_cli(interactive, &input_args)?)
-            }
+            None => Self::run_interactive(
+                runtime.stack()?,
+                InputOptions::from_cli(interactive, &input_args)?,
+            ),
             Some(ComponentsCommand::List) => {
+                let stack = runtime.stack()?;
                 stack.validate_component_identifiers()?;
                 for component in &stack.components {
                     if component.aliases.is_empty() {
@@ -88,6 +78,7 @@ impl ComponentsCli {
                 Ok(())
             }
             Some(ComponentsCommand::Details { component }) => {
+                let stack = runtime.stack()?;
                 stack.validate_component_identifiers()?;
                 let requested = [component];
                 let component = stack
@@ -119,8 +110,8 @@ impl ComponentsCli {
                     path.to_string_lossy().into_owned(),
                     aliases,
                 );
-                stack.register(component)?;
-                stack_loader.save(&stack)?;
+                runtime.stack_mut()?.register(component)?;
+                runtime.save_base_stack()?;
                 println!("✅ Registered component '{name}' from {}", path.display());
                 Ok(())
             }
@@ -130,14 +121,15 @@ impl ComponentsCli {
                     (None, Some(path)) => (path.to_string_lossy().into_owned(), true),
                     _ => unreachable!("clap requires exactly one unregister target"),
                 };
-                let removed = stack.unregister(&value, by_path)?;
-                stack_loader.save(&stack)?;
+                let removed = runtime.stack_mut()?.unregister(&value, by_path)?;
+                runtime.save_base_stack()?;
                 println!("✅ Unregistered component '{}'", removed.name);
                 Ok(())
             }
             Some(ComponentsCommand::Validate) => {
+                let stack = runtime.stack()?;
                 stack.validate()?;
-                println!("✅ {} is valid", stack_loader.path()?.display());
+                println!("✅ {} is valid", runtime.stack_path()?.display());
                 Ok(())
             }
         }

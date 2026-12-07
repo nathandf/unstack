@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use clap::{CommandFactory, Parser, error::ErrorKind};
 
 use crate::{
-    component::Component, confirmation::Confirmation, input::InputOptions, stack::StackLoader,
+    component::Component,
+    confirmation::Confirmation,
+    input::InputOptions,
+    runtime::{RuntimeState, StackLoadMode},
 };
 
 #[derive(Debug, Parser)]
@@ -61,19 +64,15 @@ pub struct LifecycleCli {
     /// Arguments that will be added to the end of the command
     #[arg(short, long, num_args = 1..)]
     pub args: Vec<String>,
-
-    #[arg(skip)]
-    stack_loader: StackLoader,
 }
 
 impl LifecycleCli {
-    pub(crate) fn with_stack_loader(mut self, stack_loader: StackLoader) -> Self {
-        self.stack_loader = stack_loader;
-        self
-    }
-
-    pub fn run(self) -> Result<(), String> {
-        let stack = self.stack_loader.load()?;
+    pub fn run(self, runtime: &mut RuntimeState) -> Result<(), String> {
+        runtime.ensure_stack_loaded(StackLoadMode::Effective)?;
+        if self.verbose {
+            runtime.print_runtime_context()?;
+        }
+        let stack = runtime.stack()?;
 
         if stack.components.is_empty() {
             return Err(

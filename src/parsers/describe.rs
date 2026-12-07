@@ -1,7 +1,10 @@
 use clap::{Parser, Subcommand};
 use clap_complete::ArgValueCompleter;
 
-use crate::stack::StackLoader;
+use crate::{
+    runtime::{RuntimeState, StackLoadMode},
+    stack::StackLoader,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -11,19 +14,12 @@ use crate::stack::StackLoader;
 pub struct DescribeCli {
     #[command(subcommand)]
     pub command: DescribeCommand,
-
-    #[arg(skip)]
-    stack_loader: StackLoader,
 }
 
 impl DescribeCli {
-    pub(crate) fn with_stack_loader(mut self, stack_loader: StackLoader) -> Self {
-        self.stack_loader = stack_loader;
-        self
-    }
-
-    pub fn run(&self) -> Result<(), String> {
-        let stack = self.stack_loader.load()?;
+    pub fn run(&self, runtime: &mut RuntimeState) -> Result<(), String> {
+        runtime.ensure_stack_loaded(StackLoadMode::Effective)?;
+        let stack = runtime.stack()?;
         match &self.command {
             DescribeCommand::Component { component } => {
                 let requested = [component.clone()];

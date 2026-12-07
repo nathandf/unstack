@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use crate::stack::{StackFormat, StackLoader};
+use crate::{runtime::RuntimeState, stack::StackFormat};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -14,12 +14,8 @@ pub struct InitCli {
 }
 
 impl InitCli {
-    pub fn run(self) -> Result<(), String> {
-        let existing = StackLoader::new().path()?;
-        if existing.exists() {
-            return Err(format!("{} already exists", existing.display()));
-        }
-        let path = StackLoader::for_format(self.format).initialize()?;
+    pub fn run(self, runtime: &mut RuntimeState) -> Result<(), String> {
+        let path = runtime.initialize_stack(self.format)?;
         println!("✅ Created {}", path.display());
         Ok(())
     }

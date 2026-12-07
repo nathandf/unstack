@@ -16,6 +16,7 @@ use crate::{
     input::{InputDefinition, InputOptions, InputResolver},
     overlay::{Overlay, StackOverlay},
     program::Program,
+    runtime::{AppliedOverlay, LoadedStack, OverlaySource},
     sequence::{Callable, ExecutionOutcome, ExecutionReport, RunOptions, Sequence},
     settings::StackSettings,
 };
@@ -1020,15 +1021,36 @@ impl StackLoader {
     }
 
     pub fn load(&self) -> Result<Stack, String> {
+        Ok(self.load_with_metadata()?.stack)
+    }
+
+    pub fn load_with_metadata(&self) -> Result<LoadedStack, String> {
+        let stack_path = self.path()?;
         let mut stack = self.load_base()?;
 
-        let overlay_names = if self.selected_overlays.is_empty() && self.autodetect_overlays {
-            stack.autodetect_overlay()?.into_iter().collect()
-        } else {
-            self.selected_overlays.clone()
-        };
+        let applied_overlays: Vec<AppliedOverlay> =
+            if self.selected_overlays.is_empty() && self.autodetect_overlays {
+                stack
+                    .autodetect_overlay()?
+                    .into_iter()
+                    .map(|name| AppliedOverlay {
+                        name,
+                        source: OverlaySource::Autodetected,
+                    })
+                    .collect()
+            } else {
+                self.selected_overlays
+                    .iter()
+                    .cloned()
+                    .map(|name| AppliedOverlay {
+                        name,
+                        source: OverlaySource::Explicit,
+                    })
+                    .collect()
+            };
 
-        for overlay_name in &overlay_names {
+        for applied_overlay in &applied_overlays {
+            let overlay_name = &applied_overlay.name;
             let overlay_path = stack.resolved_overlay_path(overlay_name)?;
             let contents = fs::read_to_string(&overlay_path).map_err(|error| {
                 format!(
@@ -1053,7 +1075,11 @@ impl StackLoader {
             overlay.apply(&mut stack);
         }
 
-        Ok(stack)
+        Ok(LoadedStack {
+            stack,
+            stack_path,
+            applied_overlays,
+        })
     }
 
     fn load_base(&self) -> Result<Stack, String> {

@@ -2,8 +2,8 @@ use clap::Parser;
 
 use crate::{
     input::InputOptions,
+    runtime::{RuntimeState, StackLoadMode},
     sequence::{Callable, RunOptions},
-    stack::StackLoader,
 };
 
 #[derive(Debug, Parser)]
@@ -36,20 +36,16 @@ pub struct RunCli {
     /// Prompts for input values that were not provided with --arg
     #[arg(long)]
     pub interactive: bool,
-
-    #[arg(skip)]
-    stack_loader: StackLoader,
 }
 
 impl RunCli {
-    pub(crate) fn with_stack_loader(mut self, stack_loader: StackLoader) -> Self {
-        self.stack_loader = stack_loader;
-        self
-    }
-
-    pub fn run(&self) -> Result<(), String> {
+    pub fn run(&self, runtime: &mut RuntimeState) -> Result<(), String> {
+        runtime.ensure_stack_loaded(StackLoadMode::Effective)?;
+        if self.verbose {
+            runtime.print_runtime_context()?;
+        }
         let input_options = InputOptions::from_cli(self.interactive, &self.input_args)?;
-        let report = self.stack_loader.load()?.execute_callables_with_inputs(
+        let report = runtime.stack()?.execute_callables_with_inputs(
             &self.callables,
             RunOptions {
                 verbose: self.verbose,

@@ -4,6 +4,7 @@ pub mod input;
 pub mod overlay;
 pub mod parsers;
 pub mod program;
+pub mod runtime;
 pub mod sequence;
 pub mod settings;
 pub mod stack;
@@ -25,6 +26,7 @@ pub use parsers::{
     run::RunCli,
 };
 pub use program::Program;
+pub use runtime::{AppliedOverlay, LoadedStack, OverlaySource, RuntimeState, StackLoadMode};
 pub use sequence::{
     Callable, ExecutionOutcome, ExecutionReport, ExecutionResult, RunOptions, Sequence,
 };
@@ -41,7 +43,9 @@ impl Unstack {
         CompleteEnv::with_factory(Self::completion_command).complete();
 
         let (overlays, args) = Self::extract_overlays(env::args_os().collect())?;
-        let stack_loader = StackLoader::new().with_overlays(overlays.clone());
+        let has_selected_overlays = !overlays.is_empty();
+        let stack_loader = StackLoader::new().with_overlays(overlays);
+        let mut runtime = RuntimeState::new(stack_loader)?;
         match args.get(1).and_then(|argument| argument.to_str()) {
             Some("components") => {
                 let components_args = std::iter::once(OsString::from("unstack components"))
@@ -49,11 +53,10 @@ impl Unstack {
 
                 ComponentsCli::try_parse_from(components_args)
                     .unwrap_or_else(|error| error.exit())
-                    .with_stack_loader(stack_loader)
-                    .run()
+                    .run(&mut runtime)
             }
             Some("init") => {
-                if !overlays.is_empty() {
+                if has_selected_overlays {
                     return Err("Overlays cannot be applied to unstack init".to_owned());
                 }
                 let init_args =
@@ -61,7 +64,7 @@ impl Unstack {
 
                 InitCli::try_parse_from(init_args)
                     .unwrap_or_else(|error| error.exit())
-                    .run()
+                    .run(&mut runtime)
             }
             Some("describe") => {
                 let describe_args = std::iter::once(OsString::from("unstack describe"))
@@ -69,8 +72,7 @@ impl Unstack {
 
                 DescribeCli::try_parse_from(describe_args)
                     .unwrap_or_else(|error| error.exit())
-                    .with_stack_loader(stack_loader)
-                    .run()
+                    .run(&mut runtime)
             }
             Some("run") => {
                 let run_args =
@@ -78,13 +80,11 @@ impl Unstack {
 
                 RunCli::try_parse_from(run_args)
                     .unwrap_or_else(|error| error.exit())
-                    .with_stack_loader(stack_loader)
-                    .run()
+                    .run(&mut runtime)
             }
             _ => LifecycleCli::try_parse_from(args)
                 .unwrap_or_else(|error| error.exit())
-                .with_stack_loader(stack_loader)
-                .run(),
+                .run(&mut runtime),
         }
     }
 

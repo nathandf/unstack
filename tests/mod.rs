@@ -556,16 +556,74 @@ fn autodetects_an_overlay_from_checks_run_in_the_stack_directory() {
     .unwrap();
 
     let loader = StackLoader::in_directory(&directory);
+    let detected = loader.clone().load_with_metadata().unwrap();
+    assert_eq!(detected.stack.components[0].commands["start"], "echo local");
+    assert_eq!(detected.stack_path, directory.join(STACK_FILE_NAME));
     assert_eq!(
-        loader.load().unwrap().components[0].commands["start"],
-        "echo local"
+        detected.applied_overlays,
+        [AppliedOverlay {
+            name: "local".to_owned(),
+            source: OverlaySource::Autodetected,
+        }]
     );
 
     let explicit = loader
         .with_overlays(vec!["other".to_owned()])
+        .load_with_metadata()
+        .unwrap();
+    assert_eq!(explicit.stack.components[0].commands["start"], "echo other");
+    assert_eq!(
+        explicit.applied_overlays,
+        [AppliedOverlay {
+            name: "other".to_owned(),
+            source: OverlaySource::Explicit,
+        }]
+    );
+
+    let mut runtime = RuntimeState::new(StackLoader::in_directory(&directory)).unwrap();
+    runtime
+        .ensure_stack_loaded(StackLoadMode::Effective)
+        .unwrap();
+    assert_eq!(runtime.applied_overlays().unwrap()[0].name, "local");
+    runtime
+        .ensure_stack_loaded(StackLoadMode::Effective)
+        .unwrap();
+    assert!(
+        runtime
+            .ensure_stack_loaded(StackLoadMode::Base)
+            .unwrap_err()
+            .contains("already loaded in Effective mode")
+    );
+
+    let mut base_runtime = RuntimeState::new(StackLoader::in_directory(&directory)).unwrap();
+    base_runtime
+        .ensure_stack_loaded(StackLoadMode::Base)
+        .unwrap();
+    assert!(base_runtime.applied_overlays().unwrap().is_empty());
+    assert_eq!(
+        base_runtime.stack().unwrap().components[0].commands["start"],
+        "echo base"
+    );
+    base_runtime
+        .stack_mut()
+        .unwrap()
+        .register(Component::registered(
+            "worker".to_owned(),
+            "worker".to_owned(),
+            Vec::new(),
+        ))
+        .unwrap();
+    base_runtime.save_base_stack().unwrap();
+    let saved_base = StackLoader::in_directory(&directory)
+        .with_overlay_autodetect(false)
         .load()
         .unwrap();
-    assert_eq!(explicit.components[0].commands["start"], "echo other");
+    assert!(
+        saved_base
+            .components
+            .iter()
+            .any(|component| component.name == "worker")
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -779,7 +837,7 @@ fn applies_the_global_overlay_flag_to_lifecycle_commands() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "🧪 Would run: `echo overlay`\n"
+        "🔎 Using overlay: local (explicit)\n🧪 Would run: `echo overlay`\n"
     );
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1165,7 +1223,7 @@ fn resolves_cli_inputs_and_enforces_required_nullable_and_choice_rules() {
     assert!(valid.status.success());
     assert_eq!(
         String::from_utf8(valid.stdout).unwrap(),
-        "🧪 Would run: `echo production api []`\n"
+        "🔎 Using base stack\n🧪 Would run: `echo production api []`\n"
     );
 
     let missing = std::process::Command::new(env!("CARGO_BIN_EXE_unstack"))
