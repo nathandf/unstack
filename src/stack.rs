@@ -778,7 +778,7 @@ impl Stack {
 
         let show_progress = options.verbose || options.dry_run;
         if show_progress {
-            println!("▶️ Starting sequence: {sequence_name}");
+            println!("▶️  Starting sequence: {sequence_name}");
         }
         active_sequences.push(sequence_name.to_owned());
         let mut failure = None;

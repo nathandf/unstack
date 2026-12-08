@@ -1936,7 +1936,7 @@ fn dry_run_reports_sequence_progress_and_qualified_commands() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "▶️ Starting sequence: cycle-api\n\
+        "▶️  Starting sequence: cycle-api\n\
 🧪 Would run (api.load): minikube image load tapis/tms-api:local --overwrite\n\
 🏁 Finished sequence: cycle-api\n\
 \n\

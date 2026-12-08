@@ -1,5 +1,11 @@
 # Unstack
 
+Unstack is a component-aware command orchestration tool that provides a consistent CLI for defining, configuring, composing, and running development and operational workflows across a project.
+
+Unstack lets a project describe its components, commands, dependencies, inputs, environment overlays, prerequisite checks, and multi-component sequences in a single version-controlled stack file (stack.yaml|json). Developers and automated systems can then run those workflows through one consistent CLI while retaining the behavior of the underlying tools.
+
+## Install
+
 Install the `unstack` CLI from this directory with Cargo:
 
 ```sh
