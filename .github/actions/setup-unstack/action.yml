@@ -1,0 +1,29 @@
+name: Setup Unstack
+description: Installs and caches a pinned Unstack version
+
+inputs:
+  version:
+    description: Unstack version to install
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Unstack
+      id: cache-unstack
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/unstack
+        key: unstack-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+
+    - name: Install Unstack
+      if: steps.cache-unstack.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install unstack --version "${{ inputs.version }}" --locked
+
+    - name: Verify Unstack
+      shell: bash
+      run: unstack --version
