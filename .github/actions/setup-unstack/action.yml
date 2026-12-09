@@ -26,4 +26,4 @@ runs:
 
     - name: Verify Unstack
       shell: bash
-      run: unstack --version
+      run: unstack --help >/dev/null 2>&1
